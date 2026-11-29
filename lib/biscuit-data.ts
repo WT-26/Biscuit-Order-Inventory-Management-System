@@ -139,7 +139,7 @@ export function getPiecesPerCan(recipe: Recipe): number {
 export function planProduction(orders: DemandOrder[], recipes: Recipe[]) {
   const demands = new Map<string,{recipe:Recipe,cans:number,pieces:number,orderIds:string[]}>()
   for (const order of orders) {
-    if(order.status==='Completed'||order.status==='Cancelled')continue
+    if(order.status==='Draft'||order.status==='Completed'||order.status==='Cancelled')continue
     for(const item of order.items){
       const recipe=recipes.find(r=>r.id===item.recipeId)
       if(!recipe)continue
