@@ -162,7 +162,15 @@ function BiscuitFlowPage() {
         if(allocationError)setCloudError('Allocation refresh failed: '+allocationError.message)
         else setBakingAllocations((data??[]).map(x=>({orderId:x.order_id,recipeId:x.recipe_id,cans:Number(x.cans)})))
       })
-    }).catch(error=>setCloudError('Order save failed: '+(error instanceof Error?error.message:String(error))))
+    }).catch(error=>{
+      setCloudError('Order save failed: '+(error instanceof Error?error.message:String(error)))
+      // Roll optimistic status updates back to the last confirmed server state.
+      setOrders(current=>current.map(o=>{
+        const saved=previous.current.orders.get(o.id)
+        if(!saved||!changed.some(x=>x.id===o.id))return o
+        try{return JSON.parse(saved) as Order}catch{return o}
+      }))
+    })
   },[orders,hydrated,client,user])
   useEffect(()=>{
     if(!hydrated||!client||!user)return
