@@ -12,7 +12,7 @@ const number=(n:number)=>Number(n.toFixed(3)).toLocaleString()
 export function ProductionDashboardPanel({data,language,onPlan}:{
  data:ProductionInsights;language:Lang;onPlan:()=>void
 }){
- const [chartOpen,setChartOpen]=useState(true)
+ const [chartOpen,setChartOpen]=useState(false)
  const [selected,setSelected]=useState<string|null>(null)
  const chart=data.recipes.filter(p=>p.totalBaked>0).sort((a,b)=>b.totalBaked-a.totalBaked)
  const sum=chart.reduce((n,p)=>n+p.totalBaked,0)
