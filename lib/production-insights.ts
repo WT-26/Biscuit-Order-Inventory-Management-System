@@ -69,7 +69,8 @@ export function buildProductionInsights(
    const batches=Math.ceil(Math.max(0,outstanding)/(recipe.cansPerBatch||1)-1e-9)
    const increment=Math.max(0,batches-(batchesToDate.get(recipeId)??0))
    batchesToDate.set(recipeId,batches)
-   if(!increment)continue
+   // Include every order relying on this ingredient, even if a previously
+   // planned whole batch already covers it (zero extra purchase required).
    for(const part of recipe.ingredients){
     const ingredient=ingredientById.get(part.ingredientId)
     if(!ingredient)continue
@@ -77,7 +78,7 @@ export function buildProductionInsights(
      errors.set(ingredient.id,`${recipe.name}: ${ingredient.name} is ${part.unit} in the recipe but ${ingredient.unit} in inventory`)
      continue
     }
-    const amount=convert(part.quantity*increment,part.unit,ingredient.unit)
+    const amount=increment?convert(part.quantity*increment,part.unit,ingredient.unit):0
     const loads=ingredientOrderLoads.get(ingredient.id)??[]
     const existing=loads.find(l=>l.id===order.id)
     if(existing)existing.required+=amount
