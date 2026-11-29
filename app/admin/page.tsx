@@ -265,7 +265,7 @@ function BiscuitFlowPage() {
   const overdueList=overdueOrders(orders)
   const productionRemaining=useMemo(()=>planProduction(orders.map(o=>({id:o.id,status:o.status,items:o.orderItems??[]})),recipes).map(p=>({...p,baked:bakedTotals[p.recipe.id]??0,remaining:Math.max(0,Math.ceil(p.cans)-(bakedTotals[p.recipe.id]??0))})),[orders,recipes,bakedTotals])
   const requirements = useMemo(() => calculateRequirements(orders.map(o => ({ id: o.id, status: o.status, items: o.orderItems ?? [] })), recipes, stock,bakedTotals), [orders, recipes, stock,bakedTotals])
-  const shortages = requirements.filter(r => r.shortage > 0)
+  const shortages = ingredientWindow(insights,'week').ingredients.filter(r=>r.shortage>0)
   const mismatchedUnits = requirements.filter(r => r.unitMismatch)
   const urgentOrders = ingredientWindow(insights,'week').orders.filter(o => {const due=new Date(o.date).getTime();return Number.isFinite(due)&&due<Date.now()+3*86400000})
 
