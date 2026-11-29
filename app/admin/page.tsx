@@ -421,7 +421,38 @@ function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingO
 }){
  const {tr,language}=useLanguage()
  const [statusFilter,setStatusFilter]=useState<'All'|Status>('Pending')
- const visibleOrders=orders.filter(o=>statusFilter==='All'||o.status===statusFilter)
+ const [sortBy,setSortBy]=useState<'date'|'number'|'quantity'>('date')
+ const [sortDirection,setSortDirection]=useState<'asc'|'desc'>('asc')
+ const recipeById=useMemo(()=>new Map(recipes.map(recipe=>[recipe.id,recipe])),[recipes])
+ const orderCans=(order:Order):number|null=>{
+  if(!order.orderItems?.length)return null
+  let total=0
+  for(const item of order.orderItems){
+   const cans=item.cans!==undefined?Number(item.cans):
+    recipeById.has(item.recipeId)?Number(item.pieces??0)/getPiecesPerCan(recipeById.get(item.recipeId)!):NaN
+   if(!Number.isFinite(cans)||cans<0)return null
+   total+=cans
+  }
+  return total
+ }
+ const visibleOrders=useMemo(()=>orders.filter(o=>statusFilter==='All'||o.status===statusFilter).sort((a,b)=>{
+  let left:number|null=null,right:number|null=null
+  if(sortBy==='date'){
+   const aa=Date.parse(a.date),bb=Date.parse(b.date)
+   left=Number.isFinite(aa)?aa:null
+   right=Number.isFinite(bb)?bb:null
+  }else if(sortBy==='number'){
+   left=a.orderNumber??null;right=b.orderNumber??null
+  }else{
+   left=orderCans(a);right=orderCans(b)
+  }
+  // Drafts have no permanent order number, and legacy records may lack
+  // parsable quantities. Always display those unknown values last.
+  if(left===null&&right!==null)return 1
+  if(right===null&&left!==null)return -1
+  const diff=left!==null&&right!==null?left-right:0
+  return (sortDirection==='asc'?diff:-diff)||a.id.localeCompare(b.id)
+ }),[orders,statusFilter,sortBy,sortDirection,recipeById])
  return <>
   <PageHeading eyebrow="Workspace / Orders" title="Customer orders"
    description={language==='zh'?'先确认草稿订单，确认后才会分配永久订单编号并加入生产与采购计算。':'Review drafts first. Confirmation assigns a permanent number and adds the order to production and shopping planning.'}
@@ -430,6 +461,21 @@ function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingO
   <div className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-4 sm:p-5">
    <div className="mb-5 flex flex-wrap items-center gap-2">
     {(['All','Draft','Pending','In Progress','Completed','Cancelled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)} className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${statusFilter===status?'bg-[#f2e8df] text-[#7d4d34]':'text-[#95877c] hover:bg-[#f8f2eb]'}`}>{status==='All'?tr('All orders'):status==='Draft'?(language==='zh'?'草稿':'Draft'):tr(status)}</button>)}
+   </div>
+   <div className="mb-4 flex flex-wrap items-end justify-between gap-3">
+    <span className="text-xs text-[#8a796c]">{visibleOrders.length} {language==='zh'?'笔订单':'orders'}</span>
+    <div className="flex flex-wrap items-end gap-2">
+     <label className="text-xs font-semibold text-[#665548]">{language==='zh'?'排序方式':'Sort by'}
+      <select aria-label="Sort orders by" value={sortBy} onChange={e=>setSortBy(e.target.value as 'date'|'number'|'quantity')} className="mt-1 block min-w-36 rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm text-[#44352a]">
+       <option value="date">{language==='zh'?'交货日期':'Delivery date'}</option>
+       <option value="number">{language==='zh'?'订单编号':'Order number'}</option>
+       <option value="quantity">{language==='zh'?'饼干总罐数':'Total biscuit cans'}</option>
+      </select>
+     </label>
+     <button type="button" aria-label={sortDirection==='asc'?'Sort descending':'Sort ascending'} onClick={()=>setSortDirection(current=>current==='asc'?'desc':'asc')} className="rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm font-semibold text-[#654b38]">
+      {sortDirection==='asc'?(language==='zh'?'升序 ↑':'Ascending ↑'):(language==='zh'?'降序 ↓':'Descending ↓')}
+     </button>
+    </div>
    </div>
    <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left">
     <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干':'Biscuits'}</th><th className="pb-3">{language==='zh'?'数量':'Quantity'}</th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
