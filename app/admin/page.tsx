@@ -420,7 +420,7 @@ function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingO
  onConfirm:(id:string)=>Promise<void>;confirmingOrder:string|null;numberingReady:boolean;onAdd:()=>void
 }){
  const {tr,language}=useLanguage()
- const [statusFilter,setStatusFilter]=useState<'All'|Status>('All')
+ const [statusFilter,setStatusFilter]=useState<'All'|Status>('Pending')
  const visibleOrders=orders.filter(o=>statusFilter==='All'||o.status===statusFilter)
  return <>
   <PageHeading eyebrow="Workspace / Orders" title="Customer orders"
