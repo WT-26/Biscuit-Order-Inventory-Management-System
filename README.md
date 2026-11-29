@@ -101,6 +101,8 @@ Do not commit real secrets or service-role keys. The browser uses the Supabase p
 
 The **Customer Orders** page opens with **Pending** selected by default, so only pending orders are initially displayed. Click **All** to view Draft, Pending, In Progress, Completed and Cancelled orders together. Use the **Draft** filter to locate customer requests awaiting confirmation; confirming one assigns its permanent number and moves it to Pending. Filtering affects only the display; records remain in Supabase.
 
+Use **Sort by** to arrange the currently filtered orders by **Delivery date** (default: earliest first), **Order number**, or **Total biscuit cans**. Toggle **Ascending / Descending** to reverse the direction. Quantity is summed from each order's biscuit items, converting legacy piece counts using the associated recipe yield. Drafts without numbers and records missing usable quantities sort last. Sorting affects only the display; it does not edit order numbers, dates, quantities or inventory.
+
 ## Draft-to-confirm order workflow
 
 1. Admin creates a new order using **New draft order**, or a customer submits a request from the public order page. Both are saved as **Draft**, without a permanent order number.
