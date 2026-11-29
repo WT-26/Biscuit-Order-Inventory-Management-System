@@ -1,9 +1,9 @@
 'use client'
 
-import {useMemo,useState} from 'react'
+import {useEffect,useMemo,useState} from 'react'
 import {displayOrderLabel} from '@/lib/order-labels'
 import {bilingualIngredient,formatAlertQuantity,getPiecesPerCan} from '@/lib/biscuit-data'
-import {ingredientWindow,type ProductionInsights,type PlannedIngredient} from '@/lib/production-insights'
+import {ingredientWindow,deliveryDay,type PurchaseWindowMode,type ProductionInsights,type PlannedIngredient} from '@/lib/production-insights'
 
 type Lang='en'|'zh'
 // High-contrast colours, instead of similar shades of brown.
@@ -63,7 +63,7 @@ export function ProductionDashboardPanel({data,language,onPlan,orderLabels}:{
   </div>}
   <div className="mt-5 border-t border-[#eee5db] pt-4">
    <div className="mb-4 flex flex-wrap justify-between gap-2"><h3 className="text-base font-bold">{language==='zh'?'按饼干类型查看生产进度':'Outstanding production by biscuit'}</h3>
-    <button type="button" onClick={onPlan} className="text-xs font-semibold text-[#8e5e42] underline">{language==='zh'?'准备接下来的3笔订单':'Prepare next 3 orders'}</button></div>
+    <button type="button" onClick={onPlan} className="text-xs font-semibold text-[#8e5e42] underline">{language==='zh'?'准备未来7天内的订单':'Prepare orders due within 7 days'}</button></div>
    <div className="space-y-3">{data.recipes.filter(p=>p.orderedCans>0).map(p=><div key={p.recipe.id}>
     <div className="flex flex-wrap items-center justify-between gap-2 text-sm"><span className="font-semibold">{p.recipe.name}</span>
      <span>{language==='zh'?'可用':'Available'} {number(Math.min(p.bakedAvailable,p.orderedCans))} / {number(p.orderedCans)} · <b>{language==='zh'?'还需':'Still needed'} {number(p.remainingCans)}</b></span></div>
@@ -82,8 +82,21 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
  data:ProductionInsights;language:Lang;compact?:boolean;orderLabels:Record<string,string>;
  onReceive?:(id:string,quantity:number,unit:PlannedIngredient['ingredient']['unit'])=>void
 }){
- const [mode,setMode]=useState<'next'|'three'|'all'>('three')
- const {orders,ingredients}=useMemo(()=>ingredientWindow(data,mode),[data,mode])
+ const [mode,setMode]=useState<PurchaseWindowMode>('week')
+ const [today,setToday]=useState<Date|null>(null)
+ // Refresh the local-calendar window after midnight if this page remains open.
+ useEffect(()=>{setToday(new Date());const timer=window.setInterval(()=>setToday(new Date()),60_000);return()=>window.clearInterval(timer)},[])
+ const {orders,ingredients}=useMemo(()=>ingredientWindow(data,mode,today??new Date()),[data,mode,today])
+ const groups=useMemo(()=>{
+  const result:Array<{day:string;dateValue:number|null;orders:typeof orders}>=[]
+  for(const order of orders){
+   const day=deliveryDay(order.date)
+   const group=result[result.length-1]
+   if(group&&group.dateValue===day)group.orders.push(order)
+   else result.push({day:order.date,dateValue:day,orders:[order]})
+  }
+  return result
+ },[orders])
  const shortages=ingredients.filter(item=>item.shortage>0&&!item.unitMismatch)
  const mismatches=ingredients.filter(item=>item.unitMismatch)
  const recipes=new Map(data.recipes.map(plan=>[plan.recipe.id,plan.recipe]))
@@ -100,15 +113,22 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
   <div className="flex flex-wrap items-start justify-between gap-4">
    <div>
     <h2 className="font-serif text-xl font-bold">{language==='zh'?'按订单采购原材料':'Ingredient shopping by order'}</h2>
-    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#74675c]">{language==='zh'?'优先查看交货日期最近的订单，只显示还需要购买的原材料。':'Focus on the nearest delivery dates. Only ingredients that need purchasing are listed.'}</p>
+    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#74675c]">{language==='zh'?'默认显示未来7天内所有待交货订单（含逾期未完成），同一天的订单全部列出，并汇总缺货原材料。':'All outstanding orders due within 7 days (plus overdue orders) are included by default. Every order sharing a delivery date contributes to ingredient shortages.'}</p>
    </div>
    <div className="flex flex-wrap rounded-lg border border-[#e7dace] p-1">
-    {([['next',language==='zh'?'下一笔':'Next order'],['three',language==='zh'?'前3笔订单':'First 3 orders'],['all',language==='zh'?'全部订单':'All orders']] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMode(key)} aria-pressed={mode===key} className={`rounded-md px-3 py-2 text-sm font-semibold ${mode===key?'bg-[#8e5e42] text-white':'text-[#866f5e] hover:bg-[#f5eee7]'}`}>{label}</button>)}
+    {([['next',language==='zh'?'最近交货日':'Next delivery day'],['week',language==='zh'?'未来7天':'Next 7 days'],['all',language==='zh'?'全部订单':'All orders']] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMode(key)} aria-pressed={mode===key} className={`rounded-md px-3 py-2 text-sm font-semibold ${mode===key?'bg-[#8e5e42] text-white':'text-[#866f5e] hover:bg-[#f5eee7]'}`}>{label}</button>)}
    </div>
   </div>
-  <h3 className="mt-6 text-base font-bold">{language==='zh'?'最早需要交货的订单':'Upcoming orders'} <span className="ml-1 text-sm font-normal text-[#827365]">({orders.length})</span></h3>
-  <div className="mt-3 grid gap-3 lg:grid-cols-3">
-   {orders.map((order,index)=><div key={order.id} className="rounded-xl border border-[#e8dcd0] bg-[#fffdf9] p-4">
+  <h3 className="mt-6 text-base font-bold">{language==='zh'?'需要交货的订单':'Orders requiring preparation'} <span className="ml-1 text-sm font-normal text-[#827365]">({orders.length} {language==='zh'?'笔，':'orders, '}{groups.length} {language==='zh'?'个交货日':'delivery days'})</span></h3>
+  <div className="mt-3 space-y-5">
+   {groups.map(group=><section key={group.day} className="space-y-3">
+    <div className="flex flex-wrap items-center gap-2 border-b border-[#eadfd4] pb-2">
+     <b className="text-sm text-[#6f503c]">{group.day}</b>
+     <span className="rounded-full bg-[#f4e8dc] px-2.5 py-1 text-xs font-semibold text-[#794d34]">{group.orders.length} {language==='zh'?'笔订单':'orders'}</span>
+     {today&&group.dateValue!==null&&group.dateValue<new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime()&&<span className="text-xs font-semibold text-red-700">{language==='zh'?'已逾期':'Overdue'}</span>}
+    </div>
+    <div className="grid gap-3 lg:grid-cols-3">
+   {group.orders.map(order=><div key={order.id} className="rounded-xl border border-[#e8dcd0] bg-[#fffdf9] p-4">
     <div className="flex items-start justify-between gap-3">
      <div className="min-w-0"><span className="text-xs font-semibold text-[#9b6b4e]">{displayOrderLabel(order.id,orderLabels)}</span><p className="mt-1 break-words text-base font-bold text-[#332a23]">{order.customer}</p></div>
      <div className="shrink-0 text-right"><span className="block text-xs text-[#837265]">{language==='zh'?'交货日期':'Due date'}</span><b className="text-sm">{order.date}</b></div>
@@ -120,7 +140,9 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
      </div>:<p className="mt-1 text-sm text-[#81766d]">{language==='zh'?'暂无饼干明细':'No biscuit details'}</p>}
     </div>
    </div>)}
-   {orders.length===0&&<p className="text-sm text-[#81766d]">{language==='zh'?'目前没有未完成订单。':'No outstanding orders.'}</p>}
+    </div>
+   </section>)}
+   {orders.length===0&&<p className="text-sm text-[#81766d]">{language==='zh'?(mode==='week'?'未来7天内没有待交货订单或逾期订单。':'没有符合条件的订单。'):(mode==='week'?'No outstanding orders due within the next 7 days or overdue.':'No orders in the selected window.')}</p>}
   </div>
   <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
    <div><h3 className="text-lg font-bold">{language==='zh'?'需要补货的原材料':'Ingredients to buy'}</h3>

@@ -118,11 +118,42 @@ export function buildProductionInsights(
  }
 }
 
-/** Calculate a shopping window, retaining prior-order stock allocations. */
+/** Date-only planning. An order's due date is a local calendar day, not UTC. */
+export type PurchaseWindowMode='next'|'week'|'all'
+export function deliveryDay(value:string):number|null{
+ const timestamp=Date.parse(value)
+ if(!Number.isFinite(timestamp))return null
+ const date=new Date(timestamp)
+ return new Date(date.getFullYear(),date.getMonth(),date.getDate()).getTime()
+}
+/**
+ * Default: all orders due today through the next seven days, plus unfinished
+ * overdue orders. Never truncate a delivery day to an arbitrary order count.
+ * Next selects ALL orders for the earliest outstanding delivery day.
+ * Unknown due dates appear only in All orders to avoid misleading deadlines.
+ */
+export function purchaseWindowOrders(
+ orders:PlannedOrder[],mode:PurchaseWindowMode,today:Date=new Date()
+):PlannedOrder[]{
+ if(mode==='all')return orders
+ const due=orders.map(order=>({order,day:deliveryDay(order.date)}))
+ if(mode==='next'){
+  const earliest=due.find(item=>item.day!==null)?.day
+  return earliest===undefined?[]:due.filter(item=>item.day===earliest).map(item=>item.order)
+ }
+ const end=new Date(today.getFullYear(),today.getMonth(),today.getDate()+7).getTime()
+ return due.filter(item=>item.day!==null&&item.day<=end).map(item=>item.order)
+}
+
+/** Calculate a shopping window, retaining chronological batch allocations.
+ * The chosen 'next' or 'week' window is an earliest-due prefix of open orders,
+ * so it includes all prior batch increments and does not truncate same-day
+ * orders when computing shortages.
+ */
 export function ingredientWindow(
- insights:ProductionInsights, mode:'next'|'three'|'all'
+ insights:ProductionInsights, mode:PurchaseWindowMode,today:Date=new Date()
 ):{orders:PlannedOrder[];ingredients:PlannedIngredient[]}{
- const selected=insights.orders.slice(0,mode==='next'?1:mode==='three'?3:undefined)
+ const selected=purchaseWindowOrders(insights.orders,mode,today)
  const ids=new Set(selected.map(o=>o.id))
  return {orders:selected,ingredients:insights.ingredients.map(item=>{
   const loads=item.orders.filter(o=>ids.has(o.id))
