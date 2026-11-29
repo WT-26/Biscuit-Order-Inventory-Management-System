@@ -406,7 +406,51 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
  </>
 }
 
-function OrdersPage({ orders,orderLabels, contacts, setOrders, onAdd }: { orders: Order[];orderLabels:Record<string,string>; contacts:Record<string,GuestContact>; setOrders: React.Dispatch<React.SetStateAction<Order[]>>; onAdd: () => void }) { const {tr}=useLanguage(); const [statusFilter,setStatusFilter]=useState<'All' | Status>('All'); const visibleOrders=orders.filter(o=>statusFilter==='All'||o.status===statusFilter); return <><PageHeading eyebrow="Workspace / Orders" title="Customer orders" description="Track every biscuit order from request to delivery." action={<button onClick={onAdd} className="flex items-center justify-center gap-2 rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white"><Plus className="size-4" /> New order</button>} /><div className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-5"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-2">{(['All','Pending','In Progress','Completed','Cancelled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)} className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${statusFilter===status?'bg-[#f2e8df] text-[#7d4d34]':'text-[#95877c] hover:bg-[#f8f2eb]'}`}>{status==='All'?tr('All orders'):tr(status)}</button>)}</div></div><div className="overflow-x-auto"><table className="w-full min-w-[750px] text-left"><thead><tr className="border-b border-[#eee7df] text-[10px] font-bold uppercase tracking-wider text-[#b2a49a]"><th className="pb-3">Customer</th><th className="pb-3">Biscuit items</th><th className="pb-3">{tr("Quantity")}</th><th className="pb-3">Delivery date</th><th className="pb-3">{tr("Status")}</th><th /></tr></thead><tbody>{visibleOrders.map(o => <tr key={o.id} className="border-b border-[#f2ece6] last:border-0"><td className="py-4"><div className="text-sm font-semibold">{o.customer}</div><div className="text-[10px] text-[#ae9f93]">{displayOrderLabel(o.id,orderLabels)} · {o.method}</div>{contacts[o.id]&&<div className="mt-1 text-xs text-[#6c594d]">{contacts[o.id].phone} · {contacts[o.id].email}</div>}</td><td className="py-4 text-xs text-[#776c63]">{o.items}</td><td className="py-4 text-xs">{o.qty}</td><td className="py-4 text-xs font-medium">{o.date}</td><td className="py-4"><StatusPill status={o.status} />{o.shortage && <div className="mt-1 text-[10px] font-semibold text-[#bd6b48]">Ingredient shortage</div>}</td><td className="py-4 text-right"><select value={o.status} onChange={e => setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: e.target.value as Status } : item))} className="rounded-md border border-[#eee5dc] bg-transparent px-2 py-1 text-[11px] text-[#816e60]"><option value="Pending">{tr("Pending")}</option><option value="In Progress">{tr("In Progress")}</option><option value="Completed">{tr("Completed")}</option><option value="Cancelled">{tr("Cancelled")}</option></select></td></tr>)}{visibleOrders.length===0&&<tr><td colSpan={6} className="py-8 text-center text-sm text-[#95877c]">{tr("No orders found")}</td></tr>}</tbody></table></div></div></> }
+function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingOrder,numberingReady,onAdd}:{
+ orders:Order[];orderLabels:Record<string,string>;contacts:Record<string,GuestContact>;
+ setOrders:React.Dispatch<React.SetStateAction<Order[]>>;
+ onConfirm:(id:string)=>Promise<void>;confirmingOrder:string|null;numberingReady:boolean;onAdd:()=>void
+}){
+ const {tr,language}=useLanguage()
+ const [statusFilter,setStatusFilter]=useState<'All'|Status>('All')
+ const visibleOrders=orders.filter(o=>statusFilter==='All'||o.status===statusFilter)
+ return <>
+  <PageHeading eyebrow="Workspace / Orders" title="Customer orders"
+   description={language==='zh'?'先确认草稿订单，确认后才会分配永久订单编号并加入生产与采购计算。':'Review drafts first. Confirmation assigns a permanent number and adds the order to production and shopping planning.'}
+   action={<button disabled={!numberingReady} onClick={onAdd} className="flex items-center justify-center gap-2 rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Plus className="size-4"/> {language==='zh'?'新草稿订单':'New draft order'}</button>}/>
+  {!numberingReady&&<p role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">{language==='zh'?'请先在 Supabase SQL Editor 执行 20261129_draft_confirm_order_numbers.sql，才能使用草稿与永久编号。':'Run supabase/migrations/20261129_draft_confirm_order_numbers.sql in Supabase SQL Editor before using drafts or confirmations.'}</p>}
+  <div className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-4 sm:p-5">
+   <div className="mb-5 flex flex-wrap items-center gap-2">
+    {(['All','Draft','Pending','In Progress','Completed','Cancelled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)} className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${statusFilter===status?'bg-[#f2e8df] text-[#7d4d34]':'text-[#95877c] hover:bg-[#f8f2eb]'}`}>{status==='All'?tr('All orders'):status==='Draft'?(language==='zh'?'草稿':'Draft'):tr(status)}</button>)}
+   </div>
+   <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left">
+    <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干':'Biscuits'}</th><th className="pb-3">{language==='zh'?'数量':'Quantity'}</th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
+    <tbody>{visibleOrders.map(o=><tr key={o.id} className="border-b border-[#f2ece6] align-top last:border-0">
+     <td className="py-4 pr-3 text-sm font-bold text-[#765039]">{displayOrderLabel(o.id,orderLabels)}</td>
+     <td className="py-4 pr-3"><div className="text-sm font-semibold">{o.customer}</div><div className="text-xs text-[#928477]">{o.method}</div>{contacts[o.id]&&<div className="mt-1 max-w-48 break-words text-xs text-[#6c594d]">{contacts[o.id].phone} · {contacts[o.id].email}</div>}</td>
+     <td className="py-4 pr-3 text-sm text-[#776c63]">{o.items}</td>
+     <td className="py-4 pr-3 text-sm">{o.qty}</td>
+     <td className="py-4 pr-3 text-sm font-medium">{o.date}</td>
+     <td className="py-4 pr-3"><StatusPill status={o.status}/>{o.shortage&&<p className="mt-1 text-xs font-semibold text-[#bd6b48]">{language==='zh'?'原材料不足':'Ingredient shortage'}</p>}</td>
+     <td className="py-4 text-right">
+      {o.status==='Draft'?<div className="flex flex-col items-end gap-2">
+       <button type="button" disabled={!numberingReady||confirmingOrder!==null} onClick={()=>void onConfirm(o.id)} className="rounded-lg bg-[#398361] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{confirmingOrder===o.id?(language==='zh'?'确认中…':'Confirming…'):(language==='zh'?'确认并分配订单编号':'Confirm order')}</button>
+       <button type="button" disabled={confirmingOrder!==null} onClick={()=>{if(window.confirm(language==='zh'?'取消此草稿？不会占用订单编号。':'Cancel this draft? It will not consume an order number.'))setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:'Cancelled'}:order))}} className="rounded-lg border px-3 py-1.5 text-xs text-[#9b5749] disabled:opacity-50">{language==='zh'?'取消草稿':'Cancel draft'}</button>
+      </div>:<select aria-label={`Status for ${displayOrderLabel(o.id,orderLabels)}`} value={o.status} onChange={e=>setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:e.target.value as Status}:order))} className="rounded-md border border-[#eee5dc] bg-transparent px-2 py-2 text-xs text-[#816e60]">
+       {o.status==='Cancelled'&&o.orderNumber==null&&<option value="Cancelled">{language==='zh'?'已取消（无编号）':'Cancelled draft'}</option>}
+       <option value="Pending">{tr('Pending')}</option>
+       <option value="In Progress">{tr('In Progress')}</option>
+       <option value="Completed">{tr('Completed')}</option>
+       <option value="Cancelled">{tr('Cancelled')}</option>
+      </select>}
+     </td>
+    </tr>)}
+    {visibleOrders.length===0&&<tr><td colSpan={7} className="py-8 text-center text-sm text-[#95877c]">{tr('No orders found')}</td></tr>}
+    </tbody>
+   </table></div>
+  </div>
+ </>
+}
 
 /**
  * Preserve in-progress decimal input ("2.", "0.5") rather than converting
