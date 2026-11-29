@@ -32,7 +32,7 @@ Each selected order card shows:
 
 ### Reviewing overdue orders
 
-When an order's delivery date has passed while its status is **Pending** or **In Progress**, an **Overdue** alert appears beside the planner's two date filters with a red notification count. Click it to open a scrollable review dialog. The dialog lists all eligible overdue orders, including customer name, order number, due date, biscuit types and quantities.
+When an order's delivery date has passed while its status is **Pending** or **In Progress**, an **Overdue** alert appears on the Dashboard and beside the planner's two date filters, with a red notification dot/count. Click it to open a scrollable review dialog. The dialog lists all eligible overdue orders, including customer name, order number, due date, biscuit types and quantities.
 
 To remove orders, **select them individually** and click **Acknowledge & delete**, then accept the separate irreversible-deletion confirmation. Only selected orders are permanently deleted; **no automatic deletion** occurs. The app verifies that no baking allocations exist and restricts deletion to still Pending/In Progress records. Deletion uses the existing Supabase owner/admin RLS policy and original internal order ID. If the order is linked to guest contact details, those details are also deleted by the existing foreign-key cascade. Previously issued order numbers are not reused because the per-owner confirmation counter advances independently.
 
