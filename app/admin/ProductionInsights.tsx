@@ -1,6 +1,7 @@
 'use client'
 
 import {useMemo,useState} from 'react'
+import {displayOrderLabel} from '@/lib/order-labels'
 import {bilingualIngredient,formatAlertQuantity,getPiecesPerCan} from '@/lib/biscuit-data'
 import {ingredientWindow,type ProductionInsights,type PlannedIngredient} from '@/lib/production-insights'
 
@@ -9,8 +10,8 @@ type Lang='en'|'zh'
 const palette=['#2563eb','#ea580c','#16a34a','#9333ea','#dc2626','#0891b2','#b45309','#be185d','#4f46e5','#0f766e','#7c2d12','#475569']
 const number=(n:number)=>Number(n.toFixed(3)).toLocaleString()
 
-export function ProductionDashboardPanel({data,language,onPlan}:{
- data:ProductionInsights;language:Lang;onPlan:()=>void
+export function ProductionDashboardPanel({data,language,onPlan,orderLabels}:{
+ data:ProductionInsights;language:Lang;onPlan:()=>void;orderLabels:Record<string,string>
 }){
  const [chartOpen,setChartOpen]=useState(false)
  const [selected,setSelected]=useState<string|null>(null)
@@ -72,13 +73,13 @@ export function ProductionDashboardPanel({data,language,onPlan}:{
   </div>
   {urgent.length>0&&<div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm leading-relaxed text-amber-950">
    <b>{language==='zh'?'原材料缺货提醒':'Ingredient shortage alert'}:</b> {bilingualIngredient(urgent[0].ingredient.name)} {language==='zh'?'仍缺':'short by'} {formatAlertQuantity(urgent[0].shortage,urgent[0].ingredient.unit)}
-   {urgent[0].firstAffectedOrder&&<span> · {language==='zh'?'最早受影响交货日':'Earliest affected due date'}: {urgent[0].firstAffectedOrder.date} ({urgent[0].firstAffectedOrder.id})</span>}
+   {urgent[0].firstAffectedOrder&&<span> · {language==='zh'?'最早受影响交货日':'Earliest affected due date'}: {urgent[0].firstAffectedOrder.date} ({displayOrderLabel(urgent[0].firstAffectedOrder.id,orderLabels)})</span>}
   </div>}
  </section>
 }
 
-export function OrderPurchasePlanner({data,language,onReceive}:{
- data:ProductionInsights;language:Lang;compact?:boolean;
+export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
+ data:ProductionInsights;language:Lang;compact?:boolean;orderLabels:Record<string,string>;
  onReceive?:(id:string,quantity:number,unit:PlannedIngredient['ingredient']['unit'])=>void
 }){
  const [mode,setMode]=useState<'next'|'three'|'all'>('three')
@@ -109,7 +110,7 @@ export function OrderPurchasePlanner({data,language,onReceive}:{
   <div className="mt-3 grid gap-3 lg:grid-cols-3">
    {orders.map((order,index)=><div key={order.id} className="rounded-xl border border-[#e8dcd0] bg-[#fffdf9] p-4">
     <div className="flex items-start justify-between gap-3">
-     <div className="min-w-0"><span className="text-xs font-semibold text-[#9b6b4e]">{language==='zh'?`第${index+1}笔订单`:`Order ${index+1}`}</span><p className="mt-1 break-words text-base font-bold text-[#332a23]">{order.customer}</p></div>
+     <div className="min-w-0"><span className="text-xs font-semibold text-[#9b6b4e]">{displayOrderLabel(order.id,orderLabels)}</span><p className="mt-1 break-words text-base font-bold text-[#332a23]">{order.customer}</p></div>
      <div className="shrink-0 text-right"><span className="block text-xs text-[#837265]">{language==='zh'?'交货日期':'Due date'}</span><b className="text-sm">{order.date}</b></div>
     </div>
     <div className="mt-3 border-t border-[#ebe0d5] pt-3">
