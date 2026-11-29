@@ -23,7 +23,7 @@ export function ProductionDashboardPanel({data,language,onPlan,orderLabels}:{
   return `${palette[i%palette.length]} ${start}% ${Math.max(start,pos-0.65)}%, #fffdf9 ${Math.max(start,pos-0.65)}% ${pos}%`
  })
  const focus=chart.find(p=>p.recipe.id===selected)
- const urgent=data.ingredients.filter(i=>i.shortage>0).sort((a,b)=>
+ const urgent=ingredientWindow(data,'week').ingredients.filter(i=>i.shortage>0).sort((a,b)=>
   Date.parse(a.firstAffectedOrder?.date??'9999-12-31')-Date.parse(b.firstAffectedOrder?.date??'9999-12-31'))
  return <section className="mb-6 rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-4 sm:p-6">
   <div className="flex flex-wrap items-center justify-between gap-3">
