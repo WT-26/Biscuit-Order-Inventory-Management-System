@@ -393,7 +393,7 @@ function BiscuitFlowPage() {
         <div className="relative mb-5 md:hidden"><label className="mb-1 block text-xs font-semibold text-[#8e5e42]">{language==='zh'?'搜索订单、配方及原材料':'Search orders, recipes and ingredients'}</label><div className="relative"><Search className="absolute left-3 top-3 size-4 text-[#b3a69b]"/><input value={search} onChange={e=>setSearch(e.target.value)} aria-label={tr("Search orders, recipes...")} placeholder={tr("Search orders, recipes...")} className="h-10 w-full rounded-lg border border-[#e9e1d9] bg-white pl-9 pr-9 text-sm outline-none"/>{search&&<button aria-label="Clear search" onClick={()=>setSearch('')} className="absolute right-3 top-3"><X className="size-4"/></button>}</div>{searchTerm&&<div className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border bg-white p-2 shadow-lg">{searchResults.length?searchResults.map(result=><button key={result.key} onClick={()=>{setActive(result.page);setSearch('')}} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-[#f7f0e9]"><span className="text-xs font-semibold">{result.title}</span><div className="truncate text-xs text-[#978a7f]">{result.detail}</div></button>):<p className="p-3 text-xs text-gray-500">{language==='zh'?'没有找到匹配结果':'No matching results'}</p>}</div>}</div>{cloudError&&<div role="alert" className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{cloudError}</div>}
         {mismatchedUnits.length>0&&<div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900"><AlertTriangle className="mr-2 inline size-4"/><b>{language==='zh'?'配方与库存单位不一致，相关原材料需求无法计算：':'Recipe and inventory units do not match; ingredient requirements are incomplete:'}</b><ul className="ml-6 mt-2 list-disc">{mismatchedUnits.map(r=><li key={r.ingredient.id}>{r.unitMismatch}</li>)}</ul><button onClick={()=>setActive('Biscuit Recipes')} className="mt-2 font-semibold underline">{language==='zh'?'打开饼干配方并修改单位和数量':'Open Biscuit Recipes to correct units and quantities'}</button></div>}
         {active === 'Dashboard' && (shortages.length > 0 || urgentOrders.length > 0) && <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4" / >{language==='zh'?`${shortages.length} 种原材料缺货 · ${urgentOrders.length} 笔订单即将到期或已逾期。`:`${shortages.length} ingredient shortages · ${urgentOrders.length} orders due soon or overdue.`} <button className="ml-2 font-semibold underline" onClick={() => setActive('Ingredient Calculator')} >{language==='zh'?'查看原材料需求':'Review requirements'}</button></div>}
-        {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} setActive={setActive} />}
+        {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} setActive={setActive} />}
         {active === 'Customer Orders' && <OrdersPage orders={orders} recipes={recipes} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onConfirm={confirmOrder} confirmingOrder={confirmingOrder} numberingReady={numberingReady} onAdd={() => setShowAdd(true)} />}
         {active === 'Biscuit Recipes' && <RecipesPage recipes={recipes} setRecipes={setRecipes} stock={stock} />}
         {active === 'Ingredient Inventory' && <InventoryPage stock={stock} setStock={setStock} onDelete={deleteIngredient} />}
@@ -463,8 +463,8 @@ function BiscuitFlowPage() {
 }
 
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) { const {tr}=useLanguage(); return <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><div className="mb-2 text-[10px] font-bold uppercase tracking-[.2em] text-[#b08368]">{tr(eyebrow)}</div><h1 className="font-serif text-3xl font-bold tracking-tight text-[#352a24]">{tr(title)}</h1><p className="mt-1.5 text-sm text-[#978a7f]">{tr(description)}</p></div>{action}</div> }
-function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
- counts:Record<string,number>;orders:Order[];stock:StockItem[];insights:ProductionInsights;orderLabels:Record<string,string>;setActive:(v:string)=>void
+function Dashboard({counts,orders,stock,insights,orderLabels,onReviewOverdue,setActive}:{
+ counts:Record<string,number>;orders:Order[];stock:StockItem[];insights:ProductionInsights;orderLabels:Record<string,string>;onReviewOverdue:()=>void;setActive:(v:string)=>void
 }){
  const {tr,language}=useLanguage()
  const utcDate=useUtcDate(language)
@@ -474,7 +474,13 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
  const pct=stock.length?Math.round(healthy/stock.length*100):100
  return <>
   <PageHeading eyebrow={utcDate} title={language==='zh'?'烘焙工作台':'Bakery workspace'} description={language==='zh'?'订单、生产进度和下一批原材料，一目了然。':'Orders, baking progress and what to prepare next—at a glance.'}
-   action={<button type="button" onClick={()=>setActive('Ingredient Calculator')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'准备未来7天内订单':'Prepare orders due within 7 days'}</button>}
+   action={<div className="flex flex-wrap items-center gap-2">
+     <button type="button" onClick={onReviewOverdue} className="relative flex items-center gap-2 rounded-lg border border-[#dfbbaa] bg-[#fff9f3] px-3 py-2.5 text-xs font-semibold text-[#914b3d]">
+      <AlertTriangle className="size-4"/>{language==='zh'?'逾期订单':'Overdue'}
+      {overdueOrders(orders).length>0&&<><span aria-hidden="true" className="absolute -right-1 -top-1 size-2.5 rounded-full bg-red-600 ring-2 ring-white"/><span className="rounded-full bg-red-600 px-1.5 text-xs text-white">{overdueOrders(orders).length}</span></>}
+     </button>
+     <button type="button" onClick={()=>setActive('Ingredient Calculator')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'准备未来7天内订单':'Prepare orders due within 7 days'}</button>
+    </div>}
   />
   <ProductionDashboardPanel data={insights} language={language} orderLabels={orderLabels} onPlan={()=>setActive('Ingredient Calculator')}/>
   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
