@@ -333,6 +333,43 @@ function BiscuitFlowPage() {
     finally{setConfirmingOrder(null)}
   }
 
+  async function acknowledgeAndDeleteOverdue(){
+    if(!client||!user||!isAdmin||overdueBusy||overdueSelected.length===0)return
+    const eligible=new Set(overdueList.map(order=>order.id))
+    const ids=overdueSelected.filter(id=>eligible.has(id))
+    if(ids.length!==overdueSelected.length||ids.length===0){
+      setOverdueError(language==='zh'?'所选订单已更新，请重新选择。':'The selected orders changed. Please review the list again.')
+      return
+    }
+    const ok=window.confirm(language==='zh'
+      ?`确定永久删除选中的 ${ids.length} 笔过期订单吗？客户联系方式也会删除，订单编号不会重复使用。此操作无法撤销。`
+      :`Permanently delete ${ids.length} selected overdue orders? Linked customer contacts will also be removed. Confirmed order numbers will not be reused. This cannot be undone.`)
+    if(!ok)return
+    setOverdueBusy(true);setOverdueError('')
+    try{
+      for(const id of ids){
+        // Completed/cancelled orders are never eligible. Existing baking
+        // allocations must not be silently erased via ON DELETE CASCADE.
+        const {data:allocations,error:allocError}=await client.from('biscuit_baking_allocations')
+          .select('order_id').eq('owner_id',user.id).eq('order_id',id).limit(1)
+        if(allocError)throw new Error('Unable to verify baking allocations: '+allocError.message)
+        if(allocations?.length)throw new Error('Cannot delete an order with allocated baked cans. Review the order first.')
+        const {data:removed,error}=await client.from('biscuit_orders').delete()
+          .eq('owner_id',user.id).eq('id',id).in('status',['Pending','In Progress'])
+          .select('id')
+        if(error)throw new Error(error.message)
+        if(!removed?.length)throw new Error('Order no longer eligible for deletion. Refresh and review.')
+        previous.current.orders.delete(id)
+        setOrders(current=>current.filter(order=>order.id!==id))
+        setGuestContacts(current=>{const next={...current};delete next[id];return next})
+        setOverdueSelected(current=>current.filter(value=>value!==id))
+      }
+      setOverdueOpen(false)
+    }catch(error){
+      setOverdueError(error instanceof Error?error.message:String(error))
+    }finally{setOverdueBusy(false)}
+  }
+
   if (!client) return <div className="mx-auto mt-24 max-w-md rounded-xl border p-8"><h1 className="text-2xl font-bold">Supabase setup required</h1><p className="mt-3">Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to .env.local, then restart the development server.</p></div>
   if (!authChecked) return <div className="p-10">Checking login...</div>
   if (!user) return <div className="flex min-h-screen items-center justify-center bg-[#f8f5f0] p-4 text-[#302923]"><form onSubmit={signIn} className="w-full max-w-md rounded-2xl border border-[#e7dcd2] bg-white p-7 text-[#302923] shadow-sm"><h1 className="font-serif text-2xl font-bold text-[#302923]">BiscuitFlow</h1><p className="mt-2 text-sm text-[#64574d]">Private admin login / 管理员登录</p><label className="mt-5 block text-sm font-medium text-[#45372e]">Email<input name="email" type="email" required autoComplete="email" placeholder="you@example.com" className="mt-1 block w-full rounded-lg border border-[#c8b8a9] bg-white p-3 text-base text-[#302923] caret-[#302923] placeholder:text-[#817369] outline-none focus:border-[#8e5e42] focus:ring-2 focus:ring-[#8e5e42]/25"/></label><label className="mt-4 block text-sm font-medium text-[#45372e]">Password / 密码<input name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" className="mt-1 block w-full rounded-lg border border-[#c8b8a9] bg-white p-3 text-base text-[#302923] caret-[#302923] placeholder:text-[#817369] outline-none focus:border-[#8e5e42] focus:ring-2 focus:ring-[#8e5e42]/25"/></label>{cloudError&&<p role="alert" className="mt-3 text-sm font-medium text-red-700">{cloudError}</p>}<button disabled={busy} className="mt-5 w-full rounded-lg bg-[#8e5e42] p-3 font-semibold text-white disabled:opacity-60">{busy?'Signing in...':'Sign in / 登录'}</button></form></div>
