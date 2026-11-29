@@ -373,13 +373,13 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
 }){
  const {tr,language}=useLanguage()
  const utcDate=useUtcDate(language)
- const nearest=insights.orders.slice(0,3)
+ const nearest=ingredientWindow(insights,'week').orders
  const healthy=stock.filter(s=>s.quantity>s.minimum).length
  const low=stock.filter(s=>s.quantity<=s.minimum)
  const pct=stock.length?Math.round(healthy/stock.length*100):100
  return <>
   <PageHeading eyebrow={utcDate} title={language==='zh'?'烘焙工作台':'Bakery workspace'} description={language==='zh'?'订单、生产进度和下一批原材料，一目了然。':'Orders, baking progress and what to prepare next—at a glance.'}
-   action={<button type="button" onClick={()=>setActive('Ingredient Calculator')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'准备接下来的3笔订单':'Prepare next 3 orders'}</button>}
+   action={<button type="button" onClick={()=>setActive('Ingredient Calculator')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'准备未来7天内订单':'Prepare orders due within 7 days'}</button>}
   />
   <ProductionDashboardPanel data={insights} language={language} orderLabels={orderLabels} onPlan={()=>setActive('Ingredient Calculator')}/>
   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -392,7 +392,7 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
   </div>
   <div className="mt-5 grid gap-5 xl:grid-cols-[1.5fr_1fr]">
    <section className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-5">
-    <div className="flex items-center justify-between"><div><h2 className="font-serif text-lg font-bold">{language==='zh'?'最早的3笔待处理订单':'Next 3 outstanding orders'}</h2><p className="text-xs text-[#978a7f]">{language==='zh'?'按交货日期先后排序':'Sorted by earliest due date'}</p></div>
+    <div className="flex items-center justify-between"><div><h2 className="font-serif text-lg font-bold">{language==='zh'?'未来7天内的待交货订单（含逾期）':'Orders due within 7 days (plus overdue)'}</h2><p className="text-xs text-[#978a7f]">{language==='zh'?'按交货日期先后排序':'Sorted by earliest due date'}</p></div>
      <button onClick={()=>setActive('Customer Orders')} className="text-xs font-semibold text-[#8e5e42] underline">{language==='zh'?'查看全部':'View all'}</button></div>
     <div className="mt-3 space-y-2">
     {nearest.map(o=><div key={o.id} className="flex flex-wrap justify-between gap-3 rounded-xl border border-[#efe8df] p-3 text-sm">
@@ -705,15 +705,15 @@ function NotificationsPage({ orders, requirements, insights, orderLabels, produc
   const notices=[
     ...productionRemaining.filter(p=>p.remaining>0).map(p=>({key:'baking:'+p.recipe.id+':'+p.remaining,title:language==='zh'?'尚需烘焙':'Baking still needed',message:language==='zh'?p.recipe.name+'：订单仍需制作 '+p.remaining+' 罐（目前可用已烘焙库存 '+p.baked+' 罐）。':p.recipe.name+': '+p.remaining+' can(s) still needed for active orders ('+p.baked+' available baked).',type:'production'})),
     ...insights.ingredients.filter(r=>r.shortage>0).map(r=>{
-      const next=ingredientWindow(insights,'three').ingredients.find(x=>x.ingredient.id===r.ingredient.id)
+      const next=ingredientWindow(insights,'week').ingredients.find(x=>x.ingredient.id===r.ingredient.id)
       const date=r.firstAffectedOrder?.date??(language==='zh'?'待确认':'Not specified')
       const id=r.firstAffectedOrder?.id?displayOrderLabel(r.firstAffectedOrder.id,orderLabels):''
       const immediate=next?.shortage??0
       return {key:'stock:'+r.ingredient.id+':'+r.shortage.toFixed(3)+':'+date,
         title:language==='zh'?'按订单计算的原材料缺货':'Order-based ingredient shortage',
         message:language==='zh'?
-          bilingualIngredient(r.ingredient.name)+'：共有 '+r.orders.length+' 笔订单需要。全部订单缺少 '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'；最早3笔订单需补 '+formatAlertQuantity(immediate,r.ingredient.unit)+'。最早受影响订单 '+id+' 的交货日期：'+date+'。':
-          bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s). Overall shortage '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'; next three orders need '+formatAlertQuantity(immediate,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
+          bilingualIngredient(r.ingredient.name)+'：共有 '+r.orders.length+' 笔订单需要。全部订单缺少 '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'；未来7天内（含逾期）需补 '+formatAlertQuantity(immediate,r.ingredient.unit)+'。最早受影响订单 '+id+' 的交货日期：'+date+'。':
+          bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s). Overall shortage '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'; next 7 days (including overdue) need '+formatAlertQuantity(immediate,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
         type:'stock'}
     }),
     ...orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
