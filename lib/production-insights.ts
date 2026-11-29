@@ -141,7 +141,6 @@ export function purchaseWindowOrders(
   const earliest=due.find(item=>item.day!==null)?.day
   return earliest===undefined?[]:due.filter(item=>item.day===earliest).map(item=>item.order)
  }
- const midnight=new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime()
  const end=new Date(today.getFullYear(),today.getMonth(),today.getDate()+7).getTime()
  return due.filter(item=>item.day!==null&&item.day<=end).map(item=>item.order)
 }
