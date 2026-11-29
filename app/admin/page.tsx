@@ -90,6 +90,18 @@ function BiscuitFlowPage() {
   const [numberingReady,setNumberingReady]=useState(false)
   const [confirmingOrder,setConfirmingOrder]=useState<string|null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  // Lock the page behind both order modals, while retaining scroll inside them.
+  useEffect(()=>{
+    if(!showAdd&&!overdueOpen)return
+    const bodyOverflow=document.body.style.overflow
+    const htmlOverflow=document.documentElement.style.overflow
+    document.body.style.overflow='hidden'
+    document.documentElement.style.overflow='hidden'
+    return ()=>{
+      document.body.style.overflow=bodyOverflow
+      document.documentElement.style.overflow=htmlOverflow
+    }
+  },[showAdd,overdueOpen])
 
   const client = getSupabase()
   useEffect(() => {
@@ -405,7 +417,7 @@ function BiscuitFlowPage() {
         {active === 'Settings' && <SettingsPage />}
       </div>
     </main>
-    {overdueOpen&&<div role="presentation" className="fixed inset-0 z-[65] flex items-center justify-center bg-[#39291f]/55 p-2 sm:p-4">
+    {overdueOpen&&<div role="presentation" className="fixed inset-0 z-[65] flex items-center justify-center bg-black/35 p-2 sm:p-4">
      <section role="dialog" aria-modal="true" aria-labelledby="overdue-order-title" className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
       <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#eadccc] px-4 py-4 sm:px-6">
        <div><h2 id="overdue-order-title" className="font-serif text-xl font-bold text-[#693f2e]">{language==='zh'?'逾期订单提醒':'Overdue order alert'}</h2>
@@ -432,7 +444,7 @@ function BiscuitFlowPage() {
       </div>
      </section>
     </div>}
-    {showAdd && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-[#39291f]/50 p-2 sm:p-4">
+    {showAdd && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-2 sm:p-4">
       <form role="dialog" aria-modal="true" aria-labelledby="new-order-title" onSubmit={addOrder} className="flex max-h-[calc(100dvh-1rem)] w-full max-w-xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#eee2d7] px-4 py-4 sm:px-6">
         <div><h2 id="new-order-title" className="font-serif text-xl font-bold">{language==='zh'?'新增草稿订单':'New draft order'}</h2><p className="mt-1 text-xs text-[#a08e80]">{language==='zh'?'选择饼干、数量及交货日期。确认前不会占用订单编号。':'Choose biscuits, quantities and a delivery date. Drafts do not consume an order number.'}</p></div>
