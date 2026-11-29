@@ -18,9 +18,9 @@ The project uses **Next.js 16**, **React 19**, **Tailwind CSS**, and **Supabase*
 | Production Planning | Plans outstanding biscuit production and records baked cans |
 | Notifications | Displays production, ingredient shortage, and approaching order-deadline alerts |
 
-## First 3 orders: ingredient purchase planning
+## Seven-day delivery awareness: ingredient purchase planning
 
-The **Ingredient Calculator** and **Shopping List** include an order-based purchase planner. Its default view is **First 3 Orders**, ordered by the earliest delivery date. Users can switch to **Next Order** or **All Orders**.
+The **Ingredient Calculator** and **Shopping List** share a date-based purchasing planner. Its default view is **Next 7 days**: **every unfinished order due today through seven days ahead**, plus **overdue unfinished orders**. Orders are grouped by delivery day, and **all orders on the same day appear together**, without a limit of three. **Next delivery day** includes every order due on the earliest outstanding date; **All orders** shows the entire active order backlog. Draft, Completed, and Cancelled orders are excluded.
 
 Each selected order card shows:
 
@@ -32,7 +32,7 @@ Each selected order card shows:
 
 ### Ingredient shortage display
 
-The planner shows **only ingredients that are insufficient for the selected orders**. Ingredients already covered by available stock are hidden from the purchase list.
+The planner recalculates whole-batch ingredient requirements using **all orders selected by the delivery-day window** (including every same-day order) and shows **only ingredients that are insufficient for those orders**. Ingredients already covered by available stock are hidden from the purchase list.
 
 Each shortage card identifies:
 
@@ -44,13 +44,13 @@ Each shortage card identifies:
 
 The planner counts ingredient quantities in **whole recipe batches**, allocating previously baked cans to earlier orders and avoiding duplicated batch requirements when multiple orders can share a batch.
 
-**Example:** If the next three orders together require 2,100 g of flour and 1,560 g is available, the purchase shortage is **540 g**. Ingredients with no shortage will not appear in the shortage list.
+**Example:** If five orders are due on the same day and together require 2,100 g of flour but only 1,560 g is available, the purchase shortage is **540 g**; the fifth order is not omitted. Ingredients with no shortage will not appear in the shortage list.
 
 If a recipe ingredient's unit is incompatible with its inventory unit (for example, `g` versus `pcs`), the planner displays a unit-mismatch warning instead of silently converting values.
 
 ### Refrigerator-capacity workflow
 
-1. Check the three earliest outstanding orders.
+1. Check **Next 7 days** to see all orders due during the next week and any overdue unfinished orders, grouped by delivery day.
 2. Review only ingredients that are short for that production window.
 3. Purchase or receive those ingredients as needed. Click **Receive purchased stock**, enter the **actual quantity bought** (which can exceed the shortage), choose a compatible unit, and confirm. Example: shortage 5 g salt, buy 1 kg → add 1,000 g to inventory.
 4. Record baking after production.
@@ -58,7 +58,7 @@ If a recipe ingredient's unit is incompatible with its inventory unit (for examp
 
 The purchase planner is a **read-only forecast**, not an automatic stock reservation. Actual ingredient inventory is deducted by the existing Supabase `record_baked_cans` workflow when baking is recorded. Receiving stock is a separate explicit action.
 
-The **earliest affected date is the customer's delivery date**, not an automatically calculated purchase-by date. The app currently does not enforce refrigerator capacity limits or reserve stock for future batches.
+The **earliest affected date is the customer's delivery date**, not an automatically calculated purchase-by date. The seven-day window follows the browser's local calendar date, including the full seventh day; orders with invalid or missing due dates appear only under **All orders**. The Dashboard's upcoming-order panel and shortage-notification window use the same seven-day rule. The app currently does not enforce refrigerator capacity limits or reserve stock for future batches.
 
 ## Production dashboard
 
