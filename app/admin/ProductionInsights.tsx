@@ -1,7 +1,7 @@
 'use client'
 
 import {useMemo,useState} from 'react'
-import {bilingualIngredient,formatAlertQuantity} from '@/lib/biscuit-data'
+import {bilingualIngredient,formatAlertQuantity,getPiecesPerCan} from '@/lib/biscuit-data'
 import {ingredientWindow,type ProductionInsights,type PlannedIngredient} from '@/lib/production-insights'
 
 type Lang='en'|'zh'
@@ -77,44 +77,88 @@ export function ProductionDashboardPanel({data,language,onPlan}:{
  </section>
 }
 
-export function OrderPurchasePlanner({data,language,onReceive,compact=false}:{
+export function OrderPurchasePlanner({data,language,onReceive}:{
  data:ProductionInsights;language:Lang;compact?:boolean;
  onReceive?:(id:string,quantity:number,unit:PlannedIngredient['ingredient']['unit'])=>void
 }){
  const [mode,setMode]=useState<'next'|'three'|'all'>('three')
  const {orders,ingredients}=useMemo(()=>ingredientWindow(data,mode),[data,mode])
- const active=ingredients.filter(i=>i.required>0||i.unitMismatch)
- const missing=active.filter(i=>i.shortage>0)
+ const shortages=ingredients.filter(item=>item.shortage>0&&!item.unitMismatch)
+ const mismatches=ingredients.filter(item=>item.unitMismatch)
+ const recipes=new Map(data.recipes.map(plan=>[plan.recipe.id,plan.recipe]))
+ const biscuitLines=(order:ProductionInsights['orders'][number],ingredientId?:string)=>{
+  return (order.orderItems??[]).flatMap(item=>{
+   const recipe=recipes.get(item.recipeId)
+   if(!recipe || (ingredientId&&!recipe.ingredients.some(p=>p.ingredientId===ingredientId)))return []
+   const cans=item.cans!==undefined?Number(item.cans):Number(item.pieces??0)/getPiecesPerCan(recipe)
+   if(!Number.isFinite(cans)||cans<=0)return []
+   return [{id:recipe.id,name:recipe.name,cans}]
+  })
+ }
  return <section className="mb-5 rounded-2xl border border-[#ebe3da] bg-white p-4 sm:p-6">
-  <div className="flex flex-wrap items-start justify-between gap-3">
-   <div><h2 className="font-serif text-xl font-bold">{language==='zh'?'按订单采购原材料':'Purchase ingredients by order priority'}</h2>
-    <p className="mt-2 text-sm leading-relaxed text-[#74675c]">{language==='zh'?'先看最早的3笔订单，只购买近期需要的材料，冰箱不用一次塞满。':'Start with the next 3 orders. Buy what is needed soon without overfilling the fridge.'}</p></div>
+  <div className="flex flex-wrap items-start justify-between gap-4">
+   <div>
+    <h2 className="font-serif text-xl font-bold">{language==='zh'?'按订单采购原材料':'Ingredient shopping by order'}</h2>
+    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#74675c]">{language==='zh'?'优先查看交货日期最近的订单，只显示还需要购买的原材料。':'Focus on the nearest delivery dates. Only ingredients that need purchasing are listed.'}</p>
+   </div>
    <div className="flex flex-wrap rounded-lg border border-[#e7dace] p-1">
-   {([['next',language==='zh'?'下一笔':'Next order'],['three',language==='zh'?'前3笔订单':'First 3 orders'],['all',language==='zh'?'全部订单':'All orders']] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMode(key)} aria-pressed={mode===key} className={`rounded-md px-3 py-2 text-xs font-semibold ${mode===key?'bg-[#8e5e42] text-white':'text-[#866f5e]'}`}>{label}</button>)}
+    {([['next',language==='zh'?'下一笔':'Next order'],['three',language==='zh'?'前3笔订单':'First 3 orders'],['all',language==='zh'?'全部订单':'All orders']] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMode(key)} aria-pressed={mode===key} className={`rounded-md px-3 py-2 text-sm font-semibold ${mode===key?'bg-[#8e5e42] text-white':'text-[#866f5e] hover:bg-[#f5eee7]'}`}>{label}</button>)}
    </div>
   </div>
-  <div className="mt-5 grid gap-3 md:grid-cols-3">
-   {orders.map((o,i)=><div key={o.id} className="rounded-xl border border-[#e8dcd0] bg-[#fffdf9] p-4 text-sm"><div className="flex justify-between gap-2"><b>{i+1}. {o.id}</b><span>{o.date}</span></div><p className="mt-1 text-[#817164]">{o.customer}</p></div>)}
-   {orders.length===0&&<p className="text-sm text-[#978a7f]">{language==='zh'?'目前没有待处理订单。':'No outstanding orders.'}</p>}
+  <h3 className="mt-6 text-base font-bold">{language==='zh'?'最早需要交货的订单':'Upcoming orders'} <span className="ml-1 text-sm font-normal text-[#827365]">({orders.length})</span></h3>
+  <div className="mt-3 grid gap-3 lg:grid-cols-3">
+   {orders.map((order,index)=><div key={order.id} className="rounded-xl border border-[#e8dcd0] bg-[#fffdf9] p-4">
+    <div className="flex items-start justify-between gap-3">
+     <div className="min-w-0"><span className="text-xs font-semibold text-[#9b6b4e]">{language==='zh'?`第${index+1}笔订单`:`Order ${index+1}`}</span><p className="mt-1 break-words text-base font-bold text-[#332a23]">{order.customer}</p></div>
+     <div className="shrink-0 text-right"><span className="block text-xs text-[#837265]">{language==='zh'?'交货日期':'Due date'}</span><b className="text-sm">{order.date}</b></div>
+    </div>
+    <div className="mt-3 border-t border-[#ebe0d5] pt-3">
+     <span className="text-xs font-semibold text-[#817264]">{language==='zh'?'订购的饼干':'Biscuits ordered'}</span>
+     {biscuitLines(order).length>0?<div className="mt-2 space-y-1.5">
+      {biscuitLines(order).map((item,index)=><div key={item.id+'-'+index} className="flex justify-between gap-3 text-sm"><span className="min-w-0 break-words">{item.name}</span><b className="shrink-0">{number(item.cans)} {language==='zh'?'罐':'cans'}</b></div>)}
+     </div>:<p className="mt-1 text-sm text-[#81766d]">{language==='zh'?'暂无饼干明细':'No biscuit details'}</p>}
+    </div>
+   </div>)}
+   {orders.length===0&&<p className="text-sm text-[#81766d]">{language==='zh'?'目前没有未完成订单。':'No outstanding orders.'}</p>}
   </div>
-  <p className="my-4 text-sm leading-relaxed text-[#74675c]">{language==='zh'?'原材料需求按整批配方计算；已经制作的饼干优先分配给最早的订单。同一批可供应多笔订单，不重复计算。':'Ingredients are calculated in full recipe batches. Existing baked cans cover earliest orders first; batches shared across orders are counted only once.'}</p>
-  {active.some(x=>x.unitMismatch)&&<p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-xs text-red-800">{language==='zh'?'发现配方和库存的单位不一致，请先修正才能取得完整采购数量。':'Some recipe and inventory units do not match. Correct them before trusting purchase totals.'}</p>}
-  <div className="overflow-x-auto"><table className="w-full min-w-[670px] text-left text-sm">
-   <thead className="border-b-2 border-[#e7d9cc] bg-[#faf6f0] text-xs font-semibold uppercase tracking-wide text-[#6d5b4b]"><tr><th className="px-2 py-4">{language==='zh'?'原材料':'Ingredient'}</th><th>{language==='zh'?'需求':'Required'}</th><th>{language==='zh'?'库存':'Available'}</th><th>{language==='zh'?'需要购买':'Buy now'}</th><th>{language==='zh'?'最早受影响日期':'Earliest affected due date'}</th>{onReceive&&<th/>}</tr></thead>
-   <tbody>{active.map(r=><tr key={r.ingredient.id} className="border-b border-[#e8ded4] align-top even:bg-[#fdfaf6]">
-    <td className="py-3"><b>{bilingualIngredient(r.ingredient.name)}</b><div className="mt-1 text-xs text-[#78695c]">{r.orders.length} {language==='zh'?'笔订单需使用':'orders requiring'}</div></td>
-    <td className="py-3">{r.unitMismatch?'—':formatAlertQuantity(r.required,r.ingredient.unit)}</td>
-    <td className="py-3">{formatAlertQuantity(r.available,r.ingredient.unit)}</td>
-    <td className="px-2 py-4 font-bold text-[#a33a22]">{r.unitMismatch?'—':formatAlertQuantity(r.shortage,r.ingredient.unit)}</td>
-    <td className="py-3">{r.firstAffectedOrder?<>{r.firstAffectedOrder.date}<div className="text-xs text-[#78695c]">{r.firstAffectedOrder.id}</div></>:'—'}</td>
-    {onReceive&&<td className="py-3">{r.shortage>0&&!r.unitMismatch&&<button type="button" className="rounded-lg bg-[#8e5e42] px-2 py-1 text-white" onClick={()=>onReceive(r.ingredient.id,r.shortage,r.ingredient.unit)}>{language==='zh'?'收货':'Receive'}</button>}</td>}
-   </tr>)}
-   {active.length===0&&<tr><td colSpan={onReceive?6:5} className="py-5 text-center text-[#978a7f]">{language==='zh'?'当前范围内没有需采购的原材料。':'No ingredient purchases needed for this selection.'}</td></tr>}</tbody>
-  </table></div>
-  {!compact&&active.length>0&&<details className="mt-5 rounded-lg border border-[#e8ded4] bg-[#f8f4ef] p-4 text-sm"><summary className="cursor-pointer font-semibold">{language==='zh'?'查看各订单使用的原材料明细':'Show ingredient needs by order'}</summary>
-   {active.filter(x=>x.orders.length>0).map(r=><div key={r.ingredient.id} className="mt-3 border-t pt-2"><b>{bilingualIngredient(r.ingredient.name)}</b>
-    {r.orders.map(o=><div key={o.id} className="mt-1 flex justify-between gap-2"><span>{o.id} · {o.customer} · {o.date}</span><span className="font-semibold">{formatAlertQuantity(o.required,r.ingredient.unit)}</span></div>)}</div>)}
-   <p className="mt-3 text-[#857365]">{language==='zh'?'显示的是该订单触发的额外制作批次用料；提前完成的一整批材料会计入最早需要该批次的订单。':'Quantities are attributed to the order that triggers another full batch; shared batches are counted once.'}</p></details>}
-  <p className="mt-4 text-sm leading-relaxed text-[#74675c]">{language==='zh'?`所选范围：${orders.length} 笔订单 · ${missing.length} 种原材料缺货。此计划不会提前扣除库存；记录烘焙后才扣除原材料。`:`Selected: ${orders.length} orders · ${missing.length} ingredient shortages. Planned quantities do not deduct stock until baking is recorded.`}</p>
+  <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+   <div><h3 className="text-lg font-bold">{language==='zh'?'需要补货的原材料':'Ingredients to buy'}</h3>
+    <p className="mt-1 text-sm text-[#817265]">{language==='zh'?'库存足够的原材料不会显示在这里。':'Ingredients already covered by stock are hidden.'}</p></div>
+   <span className={`rounded-full px-3 py-1.5 text-sm font-bold ${shortages.length?'bg-amber-100 text-amber-900':'bg-emerald-50 text-emerald-800'}`}>{shortages.length} {language==='zh'?'种缺货':'shortages'}</span>
+  </div>
+  {mismatches.length>0&&<div role="alert" className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900">
+   <b>{language==='zh'?'部分原材料无法计算：':'Some ingredients could not be calculated:'}</b>
+   <ul className="mt-2 list-inside list-disc">{mismatches.map(item=><li key={item.ingredient.id}>{item.unitMismatch}</li>)}</ul>
+   <p className="mt-2">{language==='zh'?'请先在饼干配方中修正单位。':'Correct these recipe units before relying on the shopping amounts.'}</p>
+  </div>}
+  <div className="mt-4 space-y-4">
+   {shortages.map(item=>{
+    const relatedOrders=orders.filter(order=>item.orders.some(load=>load.id===order.id))
+    return <article key={item.ingredient.id} className="rounded-2xl border border-amber-200 bg-[#fffdf9] p-4 sm:p-5">
+     <div className="flex flex-wrap items-start justify-between gap-3">
+      <div><h4 className="text-lg font-bold text-[#302720]">{bilingualIngredient(item.ingredient.name)}</h4>
+       <p className="mt-1 text-sm text-[#796b5d]">{language==='zh'?'总需求':'Required'}: <b>{formatAlertQuantity(item.required,item.ingredient.unit)}</b> · {language==='zh'?'现有库存':'In stock'}: <b>{formatAlertQuantity(item.available,item.ingredient.unit)}</b></p></div>
+      <div className="rounded-xl bg-amber-100 px-4 py-3 text-right"><span className="block text-xs font-semibold text-amber-900">{language==='zh'?'还需要购买':'Still need to buy'}</span>
+       <b className="block text-xl text-[#a33a22]">{formatAlertQuantity(item.shortage,item.ingredient.unit)}</b></div>
+     </div>
+     <p className="mt-3 text-sm text-[#685b4d]">
+      <b>{language==='zh'?'最早受影响交货日':'Earliest affected delivery'}:</b> {item.firstAffectedOrder?.date??'—'}
+      <span className="ml-2 text-[#8f7a68]">· {relatedOrders.length} {language==='zh'?'笔订单使用':'orders use this ingredient'}</span>
+     </p>
+     <div className="mt-4 border-t border-[#eee3d8] pt-3">
+      <h5 className="text-sm font-semibold">{language==='zh'?'哪些订单与饼干需要这项原材料？':'Which orders and biscuits use this ingredient?'}</h5>
+      <div className="mt-2 grid gap-2 md:grid-cols-3">
+       {relatedOrders.map(order=><div key={order.id} className="rounded-xl border border-[#eee3d9] bg-white p-3">
+        <div className="flex flex-wrap items-start justify-between gap-2"><b className="text-sm">{order.customer}</b><span className="text-xs text-[#806e5f]">{order.date}</span></div>
+        <div className="mt-2 space-y-1">{biscuitLines(order,item.ingredient.id).map((biscuit,index)=><div key={biscuit.id+'-'+index} className="flex justify-between gap-2 text-sm"><span>{biscuit.name}</span><span className="shrink-0 font-semibold">{number(biscuit.cans)} {language==='zh'?'罐':'cans'}</span></div>)}</div>
+       </div>)}
+      </div>
+     </div>
+     {onReceive&&<button type="button" className="mt-4 rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white" onClick={()=>onReceive(item.ingredient.id,item.shortage,item.ingredient.unit)}>{language==='zh'?'确认收货入库':'Receive purchased stock'}</button>}
+    </article>
+   })}
+   {shortages.length===0&&<div className="rounded-xl border border-emerald-200 bg-emerald-50 p-5 text-sm font-medium text-emerald-900">{orders.length===0?(language==='zh'?'没有待处理订单。':'No outstanding orders.'):(language==='zh'?'所选订单的原材料库存足够，目前不需要购买。':'Enough ingredients for the selected orders. No shopping needed right now.')}</div>}
+  </div>
+  <p className="mt-5 text-sm leading-relaxed text-[#74675c]">{language==='zh'?'需求按完整制作批次计算，已制作的饼干优先供应最早的订单。计划不会预先扣除库存，只有记录烘焙时才会实际扣除。':'Requirements use whole recipe batches, with baked cans serving earlier orders first. Planning does not deduct stock; ingredients are deducted when baking is recorded.'}</p>
  </section>
 }
