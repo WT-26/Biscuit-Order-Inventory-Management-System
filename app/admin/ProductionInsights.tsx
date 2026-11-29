@@ -118,7 +118,7 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels,onRevi
    </div>
    <div className="flex flex-wrap items-center gap-2">
     {onReviewOverdue&&<button type="button" onClick={onReviewOverdue} aria-label={language==='zh'?'检查过期订单':'Review overdue orders'} className="relative flex items-center gap-2 rounded-lg border border-[#dfcab9] bg-[#fffaf5] px-3 py-2 text-sm font-semibold text-[#8e5e42] hover:bg-[#f8eee6]">
-      <span aria-hidden="true">⚠</span><span>{language==='zh'?'过期订单':'Overdue'}</span>
+      <span aria-hidden="true">⚠</span><span>{language==='zh'?'过期订单':'Overdue'}</span>{overdueCount>0&&<span aria-hidden="true" className="absolute -right-1 -top-1 size-2.5 rounded-full bg-red-600 ring-2 ring-white"/>}
       {overdueCount>0&&<span className="flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">{overdueCount}</span>}
      </button>}
     <div className="flex flex-wrap rounded-lg border border-[#e7dace] p-1">
