@@ -28,7 +28,7 @@ Each selected order card shows:
 - Delivery date
 - Biscuit names and can quantities
 
-The long `WEB-...` guest-order identifier is intentionally **not** used as the primary heading in these cards.
+Orders use short **display labels** such as **Order 01**, **Order 02**, and **Order 03** across admin pages, planning, and alerts instead of exposing long `WEB-...` guest IDs. These labels are derived from the full order list (creation timestamp when available, otherwise a deterministic identifier order). Original order IDs remain unchanged in Supabase and are still used internally for order updates, baking allocations, and guest contact links. The displayed number may change if older orders are imported or creation timestamps are unavailable and the order list changes.
 
 ### Ingredient shortage display
 
