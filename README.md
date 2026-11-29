@@ -52,7 +52,7 @@ If a recipe ingredient's unit is incompatible with its inventory unit (for examp
 
 1. Check the three earliest outstanding orders.
 2. Review only ingredients that are short for that production window.
-3. Purchase or receive those ingredients as needed.
+3. Purchase or receive those ingredients as needed. Click **Receive purchased stock**, enter the **actual quantity bought** (which can exceed the shortage), choose a compatible unit, and confirm. Example: shortage 5 g salt, buy 1 kg → add 1,000 g to inventory.
 4. Record baking after production.
 5. Revisit the planner as new orders arrive or stock changes.
 
