@@ -97,6 +97,10 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
 
 Do not commit real secrets or service-role keys. The browser uses the Supabase publishable key, and authorization must be enforced by Supabase policies and server-side permissions.
 
+## Customer Orders default filter
+
+The **Customer Orders** page opens with **Pending** selected by default, so only pending orders are initially displayed. Click **All** to view Draft, Pending, In Progress, Completed and Cancelled orders together. Use the **Draft** filter to locate customer requests awaiting confirmation; confirming one assigns its permanent number and moves it to Pending. Filtering affects only the display; records remain in Supabase.
+
 ## Draft-to-confirm order workflow
 
 1. Admin creates a new order using **New draft order**, or a customer submits a request from the public order page. Both are saved as **Draft**, without a permanent order number.
