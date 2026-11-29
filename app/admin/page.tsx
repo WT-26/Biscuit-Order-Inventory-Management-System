@@ -436,8 +436,8 @@ function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingO
       {o.status==='Draft'?<div className="flex flex-col items-end gap-2">
        <button type="button" disabled={!numberingReady||confirmingOrder!==null} onClick={()=>void onConfirm(o.id)} className="rounded-lg bg-[#398361] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{confirmingOrder===o.id?(language==='zh'?'确认中…':'Confirming…'):(language==='zh'?'确认并分配订单编号':'Confirm order')}</button>
        <button type="button" disabled={confirmingOrder!==null} onClick={()=>{if(window.confirm(language==='zh'?'取消此草稿？不会占用订单编号。':'Cancel this draft? It will not consume an order number.'))setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:'Cancelled'}:order))}} className="rounded-lg border px-3 py-1.5 text-xs text-[#9b5749] disabled:opacity-50">{language==='zh'?'取消草稿':'Cancel draft'}</button>
-      </div>:<select aria-label={`Status for ${displayOrderLabel(o.id,orderLabels)}`} value={o.status} onChange={e=>setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:e.target.value as Status}:order))} className="rounded-md border border-[#eee5dc] bg-transparent px-2 py-2 text-xs text-[#816e60]">
-       {o.status==='Cancelled'&&o.orderNumber==null&&<option value="Cancelled">{language==='zh'?'已取消（无编号）':'Cancelled draft'}</option>}
+      </div>:o.status==='Cancelled'&&o.orderNumber==null?<span className="text-xs text-[#8c7a6c]">{language==='zh'?'已取消的草稿（不占编号）':'Cancelled draft (no number)'}</span>:<select aria-label={`Status for ${displayOrderLabel(o.id,orderLabels)}`} value={o.status} onChange={e=>setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:e.target.value as Status}:order))} className="rounded-md border border-[#eee5dc] bg-transparent px-2 py-2 text-xs text-[#816e60]">
+       
        <option value="Pending">{tr('Pending')}</option>
        <option value="In Progress">{tr('In Progress')}</option>
        <option value="Completed">{tr('Completed')}</option>
@@ -617,7 +617,7 @@ function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingE
  const [saveError,setSaveError]=useState('')
  const [saveSuccess,setSaveSuccess]=useState('')
  async function submitBaking(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setSaveError('');setSaveSuccess('');const n=Number(bakedCans);const batch=recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??1;if(!selectedRecipe||!Number.isFinite(n)||n<=0||n>10000||Math.abs(n/batch-Math.round(n/batch))>1e-8){setSaveError(language==='zh'?'请选择饼干，并按每批 '+batch+' 罐的倍数输入。':'Select a biscuit and enter whole batches (multiples of '+batch+' cans).');return}try{await onRecord(selectedRecipe,n,bakingNote);setSaveSuccess((language==='zh'?'已保存 ':'Saved ')+n+(language==='zh'?' 罐烘焙记录。':' baked can(s).'));setBakedCans('');setBakingNote('')}catch(err){setSaveError(err instanceof Error?err.message:'Unable to save production')}}
- const activeOrders=orders.filter(o=>o.status!=='Completed'&&o.status!=='Cancelled').sort((a,b)=>new Date(a.date).getTime()-new Date(b.date).getTime())
+ const activeOrders=orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').sort((a,b)=>new Date(a.date).getTime()-new Date(b.date).getTime())
  const plans=planProduction(activeOrders.map(o=>({id:o.id,status:o.status,items:o.orderItems??[]})),recipes)
  const remaining=plans.map(p=>({...p,baked:bakedTotals[p.recipe.id]??0,remaining:Math.max(0,Math.ceil(p.cans)-(bakedTotals[p.recipe.id]??0))}))
  const short= requirements.filter(r=>r.shortage>0)
@@ -662,7 +662,7 @@ function NotificationsPage({ orders, requirements, insights, orderLabels, produc
           bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s). Overall shortage '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'; next three orders need '+formatAlertQuantity(immediate,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
         type:'stock'}
     }),
-    ...orders.filter(o=>o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
+    ...orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
       const deadline=new Date(o.date)
       if(Number.isNaN(deadline.getTime()))return []
       const days=Math.ceil((new Date(deadline.getFullYear(),deadline.getMonth(),deadline.getDate()).getTime()-new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime())/86400000)
