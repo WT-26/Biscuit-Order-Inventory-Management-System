@@ -28,7 +28,7 @@ Each selected order card shows:
 - Delivery date
 - Biscuit names and can quantities
 
-Orders use short **display labels** such as **Order 01**, **Order 02**, and **Order 03** across admin pages, planning, and alerts instead of exposing long `WEB-...` guest IDs. These labels are derived from the full order list (creation timestamp when available, otherwise a deterministic identifier order). Original order IDs remain unchanged in Supabase and are still used internally for order updates, baking allocations, and guest contact links. The displayed number may change if older orders are imported or creation timestamps are unavailable and the order list changes.
+**Permanent order numbers:** New orders start as **Draft** and do not yet have an order number. In **Customer Orders**, the admin clicks **Confirm order** to atomically assign **Order 01**, **Order 02**, etc. A draft cancelled before confirmation never consumes a number. Cancelling an already confirmed order keeps its number permanently (it is never reassigned). The original `id` remains unchanged in Supabase and continues to link recipes, guest contacts, baking allocations, and production data. The customer website's `WEB-...` reference is only an internal request reference before confirmation; it is not a confirmed order number.
 
 ### Ingredient shortage display
 
@@ -97,11 +97,36 @@ NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY=your_supabase_publishable_key
 
 Do not commit real secrets or service-role keys. The browser uses the Supabase publishable key, and authorization must be enforced by Supabase policies and server-side permissions.
 
+## Draft-to-confirm order workflow
+
+1. Admin creates a new order using **New draft order**, or a customer submits a request from the public order page. Both are saved as **Draft**, without a permanent order number.
+2. Open **Customer Orders**, check customer, biscuit types, quantities and delivery date, then select **Confirm order**. The database issues the next permanent number and moves the order to **Pending**.
+3. **Pending** and **In Progress** orders contribute to production planning, ingredient requirements, shortages, and delivery alerts. Draft and cancelled orders do **not**.
+4. Cancelling a draft keeps it unnumbered. Cancelling a confirmed order preserves its already-issued number for historical tracking.
+5. Completing an order still uses the existing baked-can allocation rules. Stock is deducted only when baking is recorded, not when a draft is created or confirmed.
+
+### Required one-time Supabase migration
+
+**This feature requires the new SQL migration to be run manually in the existing Supabase project's SQL Editor, before relying on the new UI.** Deploying GitHub/Vercel code **does not** apply migrations to Supabase automatically.
+
+1. Back up your production Supabase database.
+2. In the correct Supabase project, open **SQL Editor → New query**.
+3. Paste and execute **`supabase/migrations/20261129_draft_confirm_order_numbers.sql`** from this repository.
+4. Confirm the query completes successfully; then deploy/refresh the admin and customer sites.
+5. Check an existing confirmed order retained its permanent number; create a new draft and cancel it, then confirm another draft and verify the unused number is assigned.
+6. Test a customer-site submission; it should appear as **Draft** in the Admin Customer Orders page, and confirmation should assign its number.
+
+The migration adds `created_at`, `order_number`, `confirmed_at`, extends the status constraint for **Draft**, numbers existing **Pending/In Progress/Completed** records chronologically, and creates a per-owner transactional sequence protected from duplicate numbers under concurrent confirmations. It preserves existing database `id` keys and related records.
+
+**Cancelled orders before migration:** Existing cancelled orders without previously assigned permanent numbers remain unnumbered. New cancellations after confirmation retain their permanent numbers.
+
+**Do not delete confirmed orders merely to free up numbers.** Confirmed order numbers are historical identifiers and must not be reused. The database enforces this for retained records.
+
 ## Data and migrations
 
 Supabase stores business data such as orders, recipes, stock, shopping items, baked events, and baking allocations.
 
-The order-based planner and the latest readability/shortage-display improvements use existing application data; **they do not require a new SQL migration**.
+The production chart and order-based purchasing planner use existing application data. **Permanent order numbering and drafts require the one-time `20261129_draft_confirm_order_numbers.sql` migration** described above.
 
 Previous Supabase migrations live in `supabase/migrations/`. Back up the database before applying a migration, run only migrations needed for your installed schema, and never assume deploying Next.js automatically executes SQL changes.
 
@@ -110,6 +135,7 @@ Previous Supabase migrations live in `supabase/migrations/`. Back up the databas
 - `app/admin/page.tsx` — admin navigation, order/inventory flows, and page integrations
 - `app/admin/ProductionInsights.tsx` — production chart and order-based purchase planner UI
 - `lib/production-insights.ts` — date-prioritized, batch-aware planning calculations
+- `lib/order-labels.ts` — permanent order-number display labels
 - `lib/biscuit-data.ts` — recipes, stock units, conversion, and general ingredient calculations
 - `lib/supabase.ts` — client configuration
 - `supabase/migrations/` — database migration scripts
