@@ -799,23 +799,21 @@ function NotificationsPage({ orders, requirements, insights, orderLabels, produc
   const now=new Date()
   const notices=[
     ...productionRemaining.filter(p=>p.remaining>0).map(p=>({key:'baking:'+p.recipe.id+':'+p.remaining,title:language==='zh'?'尚需烘焙':'Baking still needed',message:language==='zh'?p.recipe.name+'：订单仍需制作 '+p.remaining+' 罐（目前可用已烘焙库存 '+p.baked+' 罐）。':p.recipe.name+': '+p.remaining+' can(s) still needed for active orders ('+p.baked+' available baked).',type:'production'})),
-    ...insights.ingredients.filter(r=>r.shortage>0).map(r=>{
-      const next=ingredientWindow(insights,'week').ingredients.find(x=>x.ingredient.id===r.ingredient.id)
+    ...ingredientWindow(insights,'week',now).ingredients.filter(r=>r.shortage>0).map(r=>{
       const date=r.firstAffectedOrder?.date??(language==='zh'?'待确认':'Not specified')
       const id=r.firstAffectedOrder?.id?displayOrderLabel(r.firstAffectedOrder.id,orderLabels):''
-      const immediate=next?.shortage??0
       return {key:'stock:'+r.ingredient.id+':'+r.shortage.toFixed(3)+':'+date,
         title:language==='zh'?'按订单计算的原材料缺货':'Order-based ingredient shortage',
         message:language==='zh'?
-          bilingualIngredient(r.ingredient.name)+'：共有 '+r.orders.length+' 笔订单需要。全部订单缺少 '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'；未来7日内需补 '+formatAlertQuantity(immediate,r.ingredient.unit)+'。最早受影响订单 '+id+' 的交货日期：'+date+'。':
-          bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s). Overall shortage '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'; next 7 days need '+formatAlertQuantity(immediate,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
+          bilingualIngredient(r.ingredient.name)+'：未来7日内 '+r.orders.length+' 笔订单需要，尚缺 '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'。最早受影响订单 '+id+' 的交货日期：'+date+'。':
+          bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s) due within 7 days. Short by '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
         type:'stock'}
     }),
     ...orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
       const deadline=new Date(o.date)
       if(Number.isNaN(deadline.getTime()))return []
       const days=Math.ceil((new Date(deadline.getFullYear(),deadline.getMonth(),deadline.getDate()).getTime()-new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime())/86400000)
-      if(days>3)return []
+      if(days<0||days>3)return []
       const due=days<0?(language==='zh'?'已逾期':'Overdue'):days===0?(language==='zh'?'今日到期':'Due today'):(language==='zh'?days+' 天后到期':'Due in '+days+' day(s)')
       return [{key:'due:'+o.id+':'+days,title:due,message:o.customer+' · '+o.items+' · '+o.date,type:'order'}]
     })
