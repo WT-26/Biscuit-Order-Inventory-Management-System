@@ -1,16 +1,17 @@
-/** UI-only labels: original Supabase order IDs stay unchanged for joins and updates. */
-export type OrderLabelSource = {id:string;createdAt?:string|null}
+/** Human-friendly permanent number only; never use for database joins. */
+export type OrderLabelSource={
+ id:string;status?:string;orderNumber?:number|null;createdAt?:string|null
+}
 export function buildOrderLabels(orders:OrderLabelSource[]):Record<string,string>{
- const ordered=[...orders].sort((a,b)=>{
-  // When the database supplies creation timestamps, number by creation order.
-  // Otherwise fall back to a deterministic ID ordering across reloads.
-  const at=a.createdAt?Date.parse(a.createdAt):NaN
-  const bt=b.createdAt?Date.parse(b.createdAt):NaN
-  if(Number.isFinite(at)&&Number.isFinite(bt)&&at!==bt)return at-bt
-  return a.id.localeCompare(b.id)
- })
- return Object.fromEntries(ordered.map((order,i)=>[order.id,`Order ${String(i+1).padStart(2,'0')}`]))
+ return Object.fromEntries(orders.map(order=>[
+  order.id,
+  order.orderNumber!=null&&Number.isSafeInteger(order.orderNumber)&&order.orderNumber>0
+   ?`Order ${String(order.orderNumber).padStart(2,'0')}`
+   :order.status==='Draft'?'Draft'
+   :order.status==='Cancelled'?'Cancelled (unnumbered)'
+   :'Order (unassigned)'
+ ]))
 }
 export function displayOrderLabel(id:string,labels:Record<string,string>){
- return labels[id]??'Order'
+ return labels[id]??'Order (unassigned)'
 }

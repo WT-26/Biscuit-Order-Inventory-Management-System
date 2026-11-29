@@ -14,8 +14,8 @@ import {
   Settings, ShoppingCart, SlidersHorizontal, Sparkles, TrendingUp, X,
 } from 'lucide-react'
 
-type Status = 'Pending' | 'In Progress' | 'Completed' | 'Cancelled'
-type Order = { id: string; createdAt?:string; customer: string; items: string; qty: string; date: string; status: Status; method: string; shortage?: boolean; orderItems?: OrderItem[] }
+type Status = 'Draft' | 'Pending' | 'In Progress' | 'Completed' | 'Cancelled'
+type Order = { id: string; createdAt?:string; orderNumber?:number|null; confirmedAt?:string|null; customer: string; items: string; qty: string; date: string; status: Status; method: string; shortage?: boolean; orderItems?: OrderItem[] }
 
 type BakingAllocation = {orderId:string;recipeId:string;cans:number}
 type BakingEvent = {id:string;recipeId:string;cans:number;bakedAt:string;note:string}
@@ -43,7 +43,7 @@ const nav = [
 ]
 
 function StatusPill({ status }: { status: string }) { const {tr}=useLanguage()
-  const styles: Record<string, string> = { Pending: 'bg-[#fff4df] text-[#a36514]', 'In Progress': 'bg-[#e9f0ff] text-[#4568a9]', Completed: 'bg-[#e5f5ed] text-[#287a51]', Cancelled: 'bg-[#f7e8e6] text-[#a34d44]', Good: 'bg-[#e5f5ed] text-[#287a51]', Low: 'bg-[#fff4df] text-[#a36514]', Out: 'bg-[#f7e8e6] text-[#a34d44]' }
+  const styles: Record<string, string> = { Draft: 'bg-[#eceaf7] text-[#655298]', Pending: 'bg-[#fff4df] text-[#a36514]', 'In Progress': 'bg-[#e9f0ff] text-[#4568a9]', Completed: 'bg-[#e5f5ed] text-[#287a51]', Cancelled: 'bg-[#f7e8e6] text-[#a34d44]', Good: 'bg-[#e5f5ed] text-[#287a51]', Low: 'bg-[#fff4df] text-[#a36514]', Out: 'bg-[#f7e8e6] text-[#a34d44]' }
   return <span className={`inline-flex items-center rounded-full px-2.5 py-1 text-[11px] font-semibold ${styles[status] || 'bg-[#f2eee9] text-[#746c65]'}`}>{tr(status)}</span>
 }
 
@@ -83,6 +83,8 @@ function BiscuitFlowPage() {
   const previous = useRef({orders:new Map<string,string>(),recipes:new Map<string,string>(),stock:new Map<string,string>(),shopping:new Map<string,string>()})
   const [search, setSearch] = useState('')
   const [showAdd, setShowAdd] = useState(false)
+  const [numberingReady,setNumberingReady]=useState(false)
+  const [confirmingOrder,setConfirmingOrder]=useState<string|null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
 
   const client = getSupabase()
@@ -110,6 +112,9 @@ function BiscuitFlowPage() {
     let live=true
     setHydrated(false)
     setCloudError('')
+    client.from('biscuit_orders').select('order_number').limit(1).then(({error})=>{
+      if(live){setNumberingReady(!error);if(error)setCloudError('Order numbering migration required: run supabase/migrations/20261129_draft_confirm_order_numbers.sql in Supabase. '+error.message)}
+    })
     Promise.all([
       client.from('biscuit_orders').select('*'),
       client.from('biscuit_recipes').select('*'),
@@ -123,7 +128,7 @@ function BiscuitFlowPage() {
       if(shopping.error)setCloudError('Shopping list setup needed: run 20261026_cans_shopping.sql in Supabase SQL Editor. '+shopping.error.message)
       if(!live)return
       if(error){setCloudError(error.message);return}
-      const loadedOrders:Order[]=(o.data??[]).map(x=>({id:x.id,createdAt:x.created_at??undefined,customer:x.customer,items:x.items,qty:x.qty,date:x.date,status:x.status as Status,method:x.method,shortage:x.shortage,orderItems:x.order_items??[]}))
+      const loadedOrders:Order[]=(o.data??[]).map(x=>({id:x.id,createdAt:x.created_at??undefined,orderNumber:x.order_number==null?null:Number(x.order_number),confirmedAt:x.confirmed_at??null,customer:x.customer,items:x.items,qty:x.qty,date:x.date,status:x.status as Status,method:x.method,shortage:x.shortage,orderItems:x.order_items??[]}))
       const loadedRecipes:Recipe[]=(r.data??[]).map(x=>({id:x.id,name:x.name,yieldPieces:Number(x.yield_pieces),published:x.is_published===true,pricePerCan:Number(x.price_per_can??0),cansPerBatch:Number(x.cans_per_batch??1),ingredients:x.ingredients??[]}))
       const loadedStock:StockItem[]=(i.data??[]).map(x=>({id:x.id,name:x.name,quantity:Number(x.quantity),minimum:Number(x.minimum),unit:x.unit as Unit}))
       const loadedShopping:ShoppingItem[]=(shopping.data??[]).map(x=>({id:x.id,ingredientId:x.ingredient_id,quantity:Number(x.requested_quantity),unit:x.unit as Unit}))
@@ -141,14 +146,30 @@ function BiscuitFlowPage() {
     if(!hydrated||!client||!user)return
     const changed=orders.filter(x=>previous.current.orders.get(x.id)!==JSON.stringify(x))
     if(!changed.length)return
-    const rows=changed.map(x=>({owner_id:user.id,id:x.id,customer:x.customer,items:x.items,qty:x.qty,date:x.date,status:x.status,method:x.method,shortage:x.shortage??false,order_items:x.orderItems??[]}))
-    client.from('biscuit_orders').upsert(rows,{onConflict:'owner_id,id'}).then(({error})=>{
-      if(error){setCloudError('Order save failed: '+error.message);return}
-      changed.forEach(x=>previous.current.orders.set(x.id,JSON.stringify(x)))
+    // UPDATE existing rows, not UPSERT: an INSERT...ON CONFLICT would fire the
+    // order-number INSERT trigger even when merely editing an existing order.
+    Promise.all(changed.map(async x=>{
+      const row={customer:x.customer,items:x.items,qty:x.qty,date:x.date,status:x.status,method:x.method,shortage:x.shortage??false,order_items:x.orderItems??[]}
+      const {data,error}=await client.from('biscuit_orders').update(row).eq('owner_id',user.id).eq('id',x.id).select('id,order_number,confirmed_at').single()
+      if(error)throw error
+      return {order:x,number:data.order_number,confirmedAt:data.confirmed_at}
+    })).then(saved=>{
+      saved.forEach(({order,number,confirmedAt})=>{
+        // Preserve permanent DB-issued fields even on status edits.
+        previous.current.orders.set(order.id,JSON.stringify({...order,orderNumber:number==null?null:Number(number),confirmedAt}))
+      })
       client.from('biscuit_baking_allocations').select('order_id,recipe_id,cans').then(({data,error:allocationError})=>{
         if(allocationError)setCloudError('Allocation refresh failed: '+allocationError.message)
         else setBakingAllocations((data??[]).map(x=>({orderId:x.order_id,recipeId:x.recipe_id,cans:Number(x.cans)})))
       })
+    }).catch(error=>{
+      setCloudError('Order save failed: '+(error instanceof Error?error.message:String(error)))
+      // Roll optimistic status updates back to the last confirmed server state.
+      setOrders(current=>current.map(o=>{
+        const saved=previous.current.orders.get(o.id)
+        if(!saved||!changed.some(x=>x.id===o.id))return o
+        try{return JSON.parse(saved) as Order}catch{return o}
+      }))
     })
   },[orders,hydrated,client,user])
   useEffect(()=>{
@@ -241,14 +262,14 @@ function BiscuitFlowPage() {
   const requirements = useMemo(() => calculateRequirements(orders.map(o => ({ id: o.id, status: o.status, items: o.orderItems ?? [] })), recipes, stock,bakedTotals), [orders, recipes, stock,bakedTotals])
   const shortages = requirements.filter(r => r.shortage > 0)
   const mismatchedUnits = requirements.filter(r => r.unitMismatch)
-  const urgentOrders = orders.filter(o => o.status !== 'Completed' && o.status !== 'Cancelled' && new Date(o.date).getTime() < Date.now() + 3 * 86400000)
+  const urgentOrders = orders.filter(o => o.status !== 'Draft' && o.status !== 'Completed' && o.status !== 'Cancelled' && new Date(o.date).getTime() < Date.now() + 3 * 86400000)
 
   const searchTerm = search.trim().toLocaleLowerCase()
   const searchResults = useMemo(() => {
     if (!searchTerm) return []
     const results: { key: string; kind: string; title: string; detail: string; page: string }[] = []
     for (const order of orders) {
-      if ([order.customer,order.id,order.items,order.status,order.method,order.date].some(v => v.toLocaleLowerCase().includes(searchTerm))) results.push({key:'order-'+order.id,kind:'Order',title:order.customer,detail:displayOrderLabel(order.id,orderLabels)+' · '+order.items+' · '+order.status,page:'Customer Orders'})
+      if ([order.customer,order.id,displayOrderLabel(order.id,orderLabels),order.items,order.status,order.method,order.date].some(v => v.toLocaleLowerCase().includes(searchTerm))) results.push({key:'order-'+order.id,kind:'Order',title:order.customer,detail:displayOrderLabel(order.id,orderLabels)+' · '+order.items+' · '+order.status,page:'Customer Orders'})
     }
     for (const recipe of recipes) {
       const ingredientNames = recipe.ingredients.map(i=>stock.find(x=>x.id===i.ingredientId)?.name??'')
@@ -261,16 +282,50 @@ function BiscuitFlowPage() {
   },[searchTerm,orders,recipes,stock,orderLabels])
   const counts = { total: orders.length, pending: orders.filter(o => o.status === 'Pending').length, progress: orders.filter(o => o.status === 'In Progress').length, completed: orders.filter(o => o.status === 'Completed').length }
 
-  function addOrder(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault(); const data = new FormData(e.currentTarget); const customer = String(data.get('customer') || 'New customer')
-    const items = data.getAll('item').map(String)
-    if (items.length === 0) { window.alert('Select at least one biscuit.'); return }
-    const orderItems = items.map(item => ({ recipeId: recipes.find(r => r.name === item)?.id ?? '', cans: Number(data.get(`quantity-${item}`) || 1) }))
-    if (orderItems.some(i => !i.recipeId || !Number.isInteger(i.cans) || i.cans < 1)) { alert('Select valid recipes and enter at least one whole can for each.'); return }
-    const quantities = items.map((item) => `${item}: ${data.get(`quantity-${item}`) || 1} can(s)`)
-    const dueDate = String(data.get('dueDate') || '')
-    const formattedDueDate = dueDate ? new Date(`${dueDate}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' }) : 'Nov 06, 2026'
-    setOrders([{ id: crypto.randomUUID(), createdAt:new Date().toISOString(), customer, items: items.join(', ') || 'Peanut Biscuit', qty: quantities.join(' · ') || 'Peanut Biscuit: 1 can', date: formattedDueDate, status: 'Pending', method: 'Pickup', orderItems }, ...orders]); setShowAdd(false)
+  async function addOrder(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault()
+    if(!client||!user||!isAdmin||!numberingReady){setCloudError('Run the permanent order numbering SQL migration before creating drafts.');return}
+    const data=new FormData(e.currentTarget)
+    const customer=String(data.get('customer')||'New customer').trim()
+    const items=data.getAll('item').map(String)
+    if(items.length===0){window.alert('Select at least one biscuit.');return}
+    const orderItems=items.map(item=>({recipeId:recipes.find(r=>r.name===item)?.id??'',cans:Number(data.get(`quantity-${item}`)||1)}))
+    if(orderItems.some(i=>!i.recipeId||!Number.isInteger(i.cans)||i.cans<1)){window.alert('Select valid recipes and enter at least one whole can for each.');return}
+    const quantities=items.map(item=>`${item}: ${data.get(`quantity-${item}`)||1} can(s)`)
+    const dueDate=String(data.get('dueDate')||'')
+    const formattedDueDate=dueDate?new Date(`${dueDate}T00:00:00`).toLocaleDateString('en-US',{month:'short',day:'2-digit',year:'numeric'}):''
+    if(!formattedDueDate){setCloudError('Please select a delivery date.');return}
+    const newId=crypto.randomUUID()
+    setBusy(true);setCloudError('')
+    const {data:created,error}=await client.from('biscuit_orders').insert({
+      owner_id:user.id,id:newId,customer,items:items.join(', '),qty:quantities.join(' · '),
+      date:formattedDueDate,status:'Draft',method:'Pickup',shortage:false,order_items:orderItems
+    }).select('id,created_at,order_number,confirmed_at,status').single()
+    setBusy(false)
+    if(error){setCloudError('Unable to save draft: '+error.message);return}
+    const order:Order={id:newId,createdAt:created.created_at,orderNumber:null,confirmedAt:null,
+      customer,items:items.join(', '),qty:quantities.join(' · '),date:formattedDueDate,
+      status:'Draft',method:'Pickup',orderItems}
+    previous.current.orders.set(order.id,JSON.stringify(order))
+    setOrders(old=>[order,...old])
+    setShowAdd(false)
+    setActive('Customer Orders')
+  }
+  async function confirmOrder(id:string){
+    if(!client||!numberingReady||confirmingOrder)return
+    setConfirmingOrder(id);setCloudError('')
+    try{
+      const {data,error}=await client.rpc('confirm_biscuit_order',{p_order_id:id}).single()
+      if(error)throw error
+      if(!data||!Number.isSafeInteger(Number(data.order_number)))throw Error('Confirmation did not return an order number')
+      const updated=orders.find(order=>order.id===id)
+      if(updated){
+        const next:Order={...updated,status:'Pending',orderNumber:Number(data.order_number),confirmedAt:data.confirmed_at}
+        previous.current.orders.set(id,JSON.stringify(next))
+        setOrders(old=>old.map(order=>order.id===id?next:order))
+      }
+    }catch(error){setCloudError('Order confirmation failed: '+(error instanceof Error?error.message:String(error)))}
+    finally{setConfirmingOrder(null)}
   }
 
   if (!client) return <div className="mx-auto mt-24 max-w-md rounded-xl border p-8"><h1 className="text-2xl font-bold">Supabase setup required</h1><p className="mt-3">Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to .env.local, then restart the development server.</p></div>
@@ -297,7 +352,7 @@ function BiscuitFlowPage() {
         {mismatchedUnits.length>0&&<div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900"><AlertTriangle className="mr-2 inline size-4"/><b>{language==='zh'?'配方与库存单位不一致，相关原材料需求无法计算：':'Recipe and inventory units do not match; ingredient requirements are incomplete:'}</b><ul className="ml-6 mt-2 list-disc">{mismatchedUnits.map(r=><li key={r.ingredient.id}>{r.unitMismatch}</li>)}</ul><button onClick={()=>setActive('Biscuit Recipes')} className="mt-2 font-semibold underline">{language==='zh'?'打开饼干配方并修改单位和数量':'Open Biscuit Recipes to correct units and quantities'}</button></div>}
         {active === 'Dashboard' && (shortages.length > 0 || urgentOrders.length > 0) && <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4" / >{language==='zh'?`${shortages.length} 种原材料缺货 · ${urgentOrders.length} 笔订单即将到期或已逾期。`:`${shortages.length} ingredient shortages · ${urgentOrders.length} orders due soon or overdue.`} <button className="ml-2 font-semibold underline" onClick={() => setActive('Ingredient Calculator')} >{language==='zh'?'查看原材料需求':'Review requirements'}</button></div>}
         {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} setActive={setActive} />}
-        {active === 'Customer Orders' && <OrdersPage orders={orders} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onAdd={() => setShowAdd(true)} />}
+        {active === 'Customer Orders' && <OrdersPage orders={orders} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onConfirm={confirmOrder} confirmingOrder={confirmingOrder} numberingReady={numberingReady} onAdd={() => setShowAdd(true)} />}
         {active === 'Biscuit Recipes' && <RecipesPage recipes={recipes} setRecipes={setRecipes} stock={stock} />}
         {active === 'Ingredient Inventory' && <InventoryPage stock={stock} setStock={setStock} onDelete={deleteIngredient} />}
         {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onShopping={() => setActive('Shopping List')} />}
@@ -308,7 +363,7 @@ function BiscuitFlowPage() {
         {active === 'Settings' && <SettingsPage />}
       </div>
     </main>
-    {showAdd && <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#39291f]/30 p-4"><form onSubmit={addOrder} className="w-full max-w-md rounded-2xl bg-[#fffdf9] p-6 shadow-2xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="font-serif text-xl font-bold">{tr("Add new order")}</h2><p className="mt-1 text-xs text-[#a08e80]">{tr("Create a customer order for your bakery.")}</p></div><button type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X className="size-5 text-[#9e8d80]" /></button></div><div className="flex flex-col gap-4"><label className="text-xs font-semibold">{tr("Customer name")}<input name="customer" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" placeholder="e.g. Sarah Lim" /></label><fieldset className="flex flex-col gap-2"><legend className="text-xs font-semibold">{tr("Biscuit types and quantities")}<span className="ml-1 font-normal text-[#a08e80]">(select each type and set its quantity)</span></legend>{recipes.map((recipe) => recipe.name).map((item) => <label key={item} className="flex items-center gap-2 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-xs"><input name="item" value={item} type="checkbox" className="accent-[#8e5e42]" /><span className="min-w-0 flex-1">{item}</span><input name={`quantity-${item}`} type="number" min="1" defaultValue="1" aria-label={`${item} cans`} className="h-8 w-20 rounded-md border border-[#e5dbd1] px-2 text-right text-xs outline-none focus:border-[#bd8b6d]" /><span className="text-[#a08e80]">cans</span></label>)}</fieldset><label className="text-xs font-semibold">{tr("Due date")}<input name="dueDate" type="date" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" /></label><button className="mt-2 rounded-lg bg-[#8e5e42] py-2.5 text-sm font-semibold text-white hover:bg-[#744832]">{tr("Create order")}</button></div></form></div>}
+    {showAdd && <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#39291f]/30 p-4"><form onSubmit={addOrder} className="w-full max-w-md rounded-2xl bg-[#fffdf9] p-6 shadow-2xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="font-serif text-xl font-bold">{tr("Add new order")}</h2><p className="mt-1 text-xs text-[#a08e80]">{tr("Create a customer order for your bakery.")}</p></div><button type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X className="size-5 text-[#9e8d80]" /></button></div><div className="flex flex-col gap-4"><label className="text-xs font-semibold">{tr("Customer name")}<input name="customer" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" placeholder="e.g. Sarah Lim" /></label><fieldset className="flex flex-col gap-2"><legend className="text-xs font-semibold">{tr("Biscuit types and quantities")}<span className="ml-1 font-normal text-[#a08e80]">(select each type and set its quantity)</span></legend>{recipes.map((recipe) => recipe.name).map((item) => <label key={item} className="flex items-center gap-2 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-xs"><input name="item" value={item} type="checkbox" className="accent-[#8e5e42]" /><span className="min-w-0 flex-1">{item}</span><input name={`quantity-${item}`} type="number" min="1" defaultValue="1" aria-label={`${item} cans`} className="h-8 w-20 rounded-md border border-[#e5dbd1] px-2 text-right text-xs outline-none focus:border-[#bd8b6d]" /><span className="text-[#a08e80]">cans</span></label>)}</fieldset><label className="text-xs font-semibold">{tr("Due date")}<input name="dueDate" type="date" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" /></label><button disabled={busy||!numberingReady} className="mt-2 rounded-lg bg-[#8e5e42] py-2.5 text-sm font-semibold text-white hover:bg-[#744832] disabled:opacity-50">{busy?'Saving…':(language==='zh'?'保存草稿':'Save draft')}</button></div></form></div>}
   </div>
 }
 
@@ -359,7 +414,51 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
  </>
 }
 
-function OrdersPage({ orders,orderLabels, contacts, setOrders, onAdd }: { orders: Order[];orderLabels:Record<string,string>; contacts:Record<string,GuestContact>; setOrders: React.Dispatch<React.SetStateAction<Order[]>>; onAdd: () => void }) { const {tr}=useLanguage(); const [statusFilter,setStatusFilter]=useState<'All' | Status>('All'); const visibleOrders=orders.filter(o=>statusFilter==='All'||o.status===statusFilter); return <><PageHeading eyebrow="Workspace / Orders" title="Customer orders" description="Track every biscuit order from request to delivery." action={<button onClick={onAdd} className="flex items-center justify-center gap-2 rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white"><Plus className="size-4" /> New order</button>} /><div className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-5"><div className="mb-5 flex flex-wrap items-center justify-between gap-3"><div className="flex flex-wrap items-center gap-2">{(['All','Pending','In Progress','Completed','Cancelled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)} className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${statusFilter===status?'bg-[#f2e8df] text-[#7d4d34]':'text-[#95877c] hover:bg-[#f8f2eb]'}`}>{status==='All'?tr('All orders'):tr(status)}</button>)}</div></div><div className="overflow-x-auto"><table className="w-full min-w-[750px] text-left"><thead><tr className="border-b border-[#eee7df] text-[10px] font-bold uppercase tracking-wider text-[#b2a49a]"><th className="pb-3">Customer</th><th className="pb-3">Biscuit items</th><th className="pb-3">{tr("Quantity")}</th><th className="pb-3">Delivery date</th><th className="pb-3">{tr("Status")}</th><th /></tr></thead><tbody>{visibleOrders.map(o => <tr key={o.id} className="border-b border-[#f2ece6] last:border-0"><td className="py-4"><div className="text-sm font-semibold">{o.customer}</div><div className="text-[10px] text-[#ae9f93]">{displayOrderLabel(o.id,orderLabels)} · {o.method}</div>{contacts[o.id]&&<div className="mt-1 text-xs text-[#6c594d]">{contacts[o.id].phone} · {contacts[o.id].email}</div>}</td><td className="py-4 text-xs text-[#776c63]">{o.items}</td><td className="py-4 text-xs">{o.qty}</td><td className="py-4 text-xs font-medium">{o.date}</td><td className="py-4"><StatusPill status={o.status} />{o.shortage && <div className="mt-1 text-[10px] font-semibold text-[#bd6b48]">Ingredient shortage</div>}</td><td className="py-4 text-right"><select value={o.status} onChange={e => setOrders(prev => prev.map(item => item.id === o.id ? { ...item, status: e.target.value as Status } : item))} className="rounded-md border border-[#eee5dc] bg-transparent px-2 py-1 text-[11px] text-[#816e60]"><option value="Pending">{tr("Pending")}</option><option value="In Progress">{tr("In Progress")}</option><option value="Completed">{tr("Completed")}</option><option value="Cancelled">{tr("Cancelled")}</option></select></td></tr>)}{visibleOrders.length===0&&<tr><td colSpan={6} className="py-8 text-center text-sm text-[#95877c]">{tr("No orders found")}</td></tr>}</tbody></table></div></div></> }
+function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingOrder,numberingReady,onAdd}:{
+ orders:Order[];orderLabels:Record<string,string>;contacts:Record<string,GuestContact>;
+ setOrders:React.Dispatch<React.SetStateAction<Order[]>>;
+ onConfirm:(id:string)=>Promise<void>;confirmingOrder:string|null;numberingReady:boolean;onAdd:()=>void
+}){
+ const {tr,language}=useLanguage()
+ const [statusFilter,setStatusFilter]=useState<'All'|Status>('All')
+ const visibleOrders=orders.filter(o=>statusFilter==='All'||o.status===statusFilter)
+ return <>
+  <PageHeading eyebrow="Workspace / Orders" title="Customer orders"
+   description={language==='zh'?'先确认草稿订单，确认后才会分配永久订单编号并加入生产与采购计算。':'Review drafts first. Confirmation assigns a permanent number and adds the order to production and shopping planning.'}
+   action={<button disabled={!numberingReady} onClick={onAdd} className="flex items-center justify-center gap-2 rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50"><Plus className="size-4"/> {language==='zh'?'新草稿订单':'New draft order'}</button>}/>
+  {!numberingReady&&<p role="alert" className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">{language==='zh'?'请先在 Supabase SQL Editor 执行 20261129_draft_confirm_order_numbers.sql，才能使用草稿与永久编号。':'Run supabase/migrations/20261129_draft_confirm_order_numbers.sql in Supabase SQL Editor before using drafts or confirmations.'}</p>}
+  <div className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-4 sm:p-5">
+   <div className="mb-5 flex flex-wrap items-center gap-2">
+    {(['All','Draft','Pending','In Progress','Completed','Cancelled'] as const).map(status=><button key={status} type="button" aria-pressed={statusFilter===status} onClick={()=>setStatusFilter(status)} className={`rounded-lg px-3 py-2 text-xs font-semibold transition-colors ${statusFilter===status?'bg-[#f2e8df] text-[#7d4d34]':'text-[#95877c] hover:bg-[#f8f2eb]'}`}>{status==='All'?tr('All orders'):status==='Draft'?(language==='zh'?'草稿':'Draft'):tr(status)}</button>)}
+   </div>
+   <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left">
+    <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干':'Biscuits'}</th><th className="pb-3">{language==='zh'?'数量':'Quantity'}</th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
+    <tbody>{visibleOrders.map(o=><tr key={o.id} className="border-b border-[#f2ece6] align-top last:border-0">
+     <td className="py-4 pr-3 text-sm font-bold text-[#765039]">{displayOrderLabel(o.id,orderLabels)}</td>
+     <td className="py-4 pr-3"><div className="text-sm font-semibold">{o.customer}</div><div className="text-xs text-[#928477]">{o.method}</div>{contacts[o.id]&&<div className="mt-1 max-w-48 break-words text-xs text-[#6c594d]">{contacts[o.id].phone} · {contacts[o.id].email}</div>}</td>
+     <td className="py-4 pr-3 text-sm text-[#776c63]">{o.items}</td>
+     <td className="py-4 pr-3 text-sm">{o.qty}</td>
+     <td className="py-4 pr-3 text-sm font-medium">{o.date}</td>
+     <td className="py-4 pr-3"><StatusPill status={o.status}/>{o.shortage&&<p className="mt-1 text-xs font-semibold text-[#bd6b48]">{language==='zh'?'原材料不足':'Ingredient shortage'}</p>}</td>
+     <td className="py-4 text-right">
+      {o.status==='Draft'?<div className="flex flex-col items-end gap-2">
+       <button type="button" disabled={!numberingReady||confirmingOrder!==null} onClick={()=>void onConfirm(o.id)} className="rounded-lg bg-[#398361] px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{confirmingOrder===o.id?(language==='zh'?'确认中…':'Confirming…'):(language==='zh'?'确认并分配订单编号':'Confirm order')}</button>
+       <button type="button" disabled={confirmingOrder!==null} onClick={()=>{if(window.confirm(language==='zh'?'取消此草稿？不会占用订单编号。':'Cancel this draft? It will not consume an order number.'))setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:'Cancelled'}:order))}} className="rounded-lg border px-3 py-1.5 text-xs text-[#9b5749] disabled:opacity-50">{language==='zh'?'取消草稿':'Cancel draft'}</button>
+      </div>:o.status==='Cancelled'&&o.orderNumber==null?<span className="text-xs text-[#8c7a6c]">{language==='zh'?'已取消的草稿（不占编号）':'Cancelled draft (no number)'}</span>:<select aria-label={`Status for ${displayOrderLabel(o.id,orderLabels)}`} value={o.status} onChange={e=>setOrders(prev=>prev.map(order=>order.id===o.id?{...order,status:e.target.value as Status}:order))} className="rounded-md border border-[#eee5dc] bg-transparent px-2 py-2 text-xs text-[#816e60]">
+       
+       <option value="Pending">{tr('Pending')}</option>
+       <option value="In Progress">{tr('In Progress')}</option>
+       <option value="Completed">{tr('Completed')}</option>
+       <option value="Cancelled">{tr('Cancelled')}</option>
+      </select>}
+     </td>
+    </tr>)}
+    {visibleOrders.length===0&&<tr><td colSpan={7} className="py-8 text-center text-sm text-[#95877c]">{tr('No orders found')}</td></tr>}
+    </tbody>
+   </table></div>
+  </div>
+ </>
+}
 
 /**
  * Preserve in-progress decimal input ("2.", "0.5") rather than converting
@@ -526,7 +625,7 @@ function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingE
  const [saveError,setSaveError]=useState('')
  const [saveSuccess,setSaveSuccess]=useState('')
  async function submitBaking(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setSaveError('');setSaveSuccess('');const n=Number(bakedCans);const batch=recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??1;if(!selectedRecipe||!Number.isFinite(n)||n<=0||n>10000||Math.abs(n/batch-Math.round(n/batch))>1e-8){setSaveError(language==='zh'?'请选择饼干，并按每批 '+batch+' 罐的倍数输入。':'Select a biscuit and enter whole batches (multiples of '+batch+' cans).');return}try{await onRecord(selectedRecipe,n,bakingNote);setSaveSuccess((language==='zh'?'已保存 ':'Saved ')+n+(language==='zh'?' 罐烘焙记录。':' baked can(s).'));setBakedCans('');setBakingNote('')}catch(err){setSaveError(err instanceof Error?err.message:'Unable to save production')}}
- const activeOrders=orders.filter(o=>o.status!=='Completed'&&o.status!=='Cancelled').sort((a,b)=>new Date(a.date).getTime()-new Date(b.date).getTime())
+ const activeOrders=orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').sort((a,b)=>new Date(a.date).getTime()-new Date(b.date).getTime())
  const plans=planProduction(activeOrders.map(o=>({id:o.id,status:o.status,items:o.orderItems??[]})),recipes)
  const remaining=plans.map(p=>({...p,baked:bakedTotals[p.recipe.id]??0,remaining:Math.max(0,Math.ceil(p.cans)-(bakedTotals[p.recipe.id]??0))}))
  const short= requirements.filter(r=>r.shortage>0)
@@ -544,7 +643,7 @@ function CalendarPage({ orders }: { orders: Order[] }) {
  const firstDay=new Date(month.getFullYear(),month.getMonth(),1).getDay()
  const daysInMonth=new Date(month.getFullYear(),month.getMonth()+1,0).getDate()
  const dateKey=(d:Date)=>d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')
- const calendarOrders=orders.filter(o=>!Number.isNaN(new Date(o.date).getTime()))
+ const calendarOrders=orders.filter(o=>o.status!=='Draft'&&o.status!=='Cancelled'&&!Number.isNaN(new Date(o.date).getTime()))
  return <><PageHeading eyebrow="Workspace / Calendar" title="Order calendar" description="Live order deadlines. Refresh the page to retrieve newly submitted guest orders." action={<div className="flex items-center gap-2"><button onClick={()=>setMonth(d=>new Date(d.getFullYear(),d.getMonth()-1,1))} className="rounded-lg border px-3 py-2" aria-label="Previous month">‹</button><span className="px-2 text-sm font-semibold">{month.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</span><button onClick={()=>setMonth(d=>new Date(d.getFullYear(),d.getMonth()+1,1))} className="rounded-lg border px-3 py-2" aria-label="Next month">›</button></div>}/>
  <div className="rounded-2xl border bg-white p-3"><div className="grid grid-cols-7 gap-1">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><div key={d} className="py-2 text-center text-xs font-bold text-[#827264]">{d}</div>)}{Array.from({length:firstDay},(_,i)=><div key={'blank'+i}/>)}
  {Array.from({length:daysInMonth},(_,i)=>{const d=new Date(month.getFullYear(),month.getMonth(),i+1);const dayOrders=calendarOrders.filter(o=>dateKey(new Date(o.date))===dateKey(d));return <div key={i} className="min-h-20 rounded-lg border border-[#eee5dc] p-1.5 sm:min-h-28 sm:p-2"><div className="text-xs font-semibold">{i+1}</div>{dayOrders.map(o=><div key={o.id} className="mt-1 rounded bg-[#f4e7dc] p-1 text-[10px] text-[#694b38]"><div className="font-bold break-words">{o.customer}</div><div className="break-words">{o.qty}</div></div>)}</div>})}</div></div></>
@@ -571,7 +670,7 @@ function NotificationsPage({ orders, requirements, insights, orderLabels, produc
           bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s). Overall shortage '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'; next three orders need '+formatAlertQuantity(immediate,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
         type:'stock'}
     }),
-    ...orders.filter(o=>o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
+    ...orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
       const deadline=new Date(o.date)
       if(Number.isNaN(deadline.getTime()))return []
       const days=Math.ceil((new Date(deadline.getFullYear(),deadline.getMonth(),deadline.getDate()).getTime()-new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime())/86400000)

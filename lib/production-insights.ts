@@ -22,7 +22,7 @@ export type ProductionInsights = {
 /** Only delivery-relevant open orders, ordered by the earliest deadline. */
 export function sortedOpenOrders(orders:PlannedOrder[]):PlannedOrder[]{
  const date=(value:string)=>{const t=Date.parse(value);return Number.isFinite(t)?t:Number.POSITIVE_INFINITY}
- return orders.filter(o=>o.status!=='Completed'&&o.status!=='Cancelled')
+ return orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled')
   .sort((a,b)=>date(a.date)-date(b.date)||a.id.localeCompare(b.id))
 }
 function sameDimension(a:string,b:string){
