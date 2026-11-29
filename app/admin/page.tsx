@@ -363,7 +363,33 @@ function BiscuitFlowPage() {
         {active === 'Settings' && <SettingsPage />}
       </div>
     </main>
-    {showAdd && <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#39291f]/30 p-4"><form onSubmit={addOrder} className="w-full max-w-md rounded-2xl bg-[#fffdf9] p-6 shadow-2xl"><div className="mb-5 flex items-center justify-between"><div><h2 className="font-serif text-xl font-bold">{tr("Add new order")}</h2><p className="mt-1 text-xs text-[#a08e80]">{tr("Create a customer order for your bakery.")}</p></div><button type="button" onClick={() => setShowAdd(false)} aria-label="Close"><X className="size-5 text-[#9e8d80]" /></button></div><div className="flex flex-col gap-4"><label className="text-xs font-semibold">{tr("Customer name")}<input name="customer" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" placeholder="e.g. Sarah Lim" /></label><fieldset className="flex flex-col gap-2"><legend className="text-xs font-semibold">{tr("Biscuit types and quantities")}<span className="ml-1 font-normal text-[#a08e80]">(select each type and set its quantity)</span></legend>{recipes.map((recipe) => recipe.name).map((item) => <label key={item} className="flex items-center gap-2 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-xs"><input name="item" value={item} type="checkbox" className="accent-[#8e5e42]" /><span className="min-w-0 flex-1">{item}</span><input name={`quantity-${item}`} type="number" min="1" defaultValue="1" aria-label={`${item} cans`} className="h-8 w-20 rounded-md border border-[#e5dbd1] px-2 text-right text-xs outline-none focus:border-[#bd8b6d]" /><span className="text-[#a08e80]">cans</span></label>)}</fieldset><label className="text-xs font-semibold">{tr("Due date")}<input name="dueDate" type="date" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" /></label><button disabled={busy||!numberingReady} className="mt-2 rounded-lg bg-[#8e5e42] py-2.5 text-sm font-semibold text-white hover:bg-[#744832] disabled:opacity-50">{busy?'Saving…':(language==='zh'?'保存草稿':'Save draft')}</button></div></form></div>}
+    {showAdd && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-[#39291f]/50 p-2 sm:p-4">
+      <form role="dialog" aria-modal="true" aria-labelledby="new-order-title" onSubmit={addOrder} className="flex max-h-[calc(100dvh-1rem)] w-full max-w-xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
+       <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#eee2d7] px-4 py-4 sm:px-6">
+        <div><h2 id="new-order-title" className="font-serif text-xl font-bold">{language==='zh'?'新增草稿订单':'New draft order'}</h2><p className="mt-1 text-xs text-[#a08e80]">{language==='zh'?'选择饼干、数量及交货日期。确认前不会占用订单编号。':'Choose biscuits, quantities and a delivery date. Drafts do not consume an order number.'}</p></div>
+        <button type="button" onClick={()=>setShowAdd(false)} aria-label={language==='zh'?'关闭':'Close'} className="shrink-0 rounded-lg border border-[#e5dbd1] bg-white p-2 text-[#766456] hover:bg-[#f5eee7]"><X className="size-5"/></button>
+       </div>
+       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+        <label className="block text-xs font-semibold">{tr('Customer name')}<input name="customer" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" placeholder="e.g. Sarah Lim"/></label>
+        <fieldset className="min-w-0">
+         <legend className="mb-2 text-xs font-semibold">{tr('Biscuit types and quantities')} <span className="font-normal text-[#a08e80]">({language==='zh'?'选择饼干并设置罐数':'select biscuits and set can quantities'})</span></legend>
+         <div className="space-y-2">
+          {recipes.map(recipe=><label key={recipe.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-xs sm:flex-nowrap">
+           <input name="item" value={recipe.name} type="checkbox" className="size-4 shrink-0 accent-[#8e5e42]"/>
+           <span className="min-w-[120px] flex-1 break-words">{recipe.name}</span>
+           <input name={`quantity-${recipe.name}`} type="number" min="1" step="1" defaultValue="1" aria-label={`${recipe.name} cans`} className="h-9 w-20 shrink-0 rounded-md border border-[#e5dbd1] px-2 text-right text-xs outline-none focus:border-[#bd8b6d]"/>
+           <span className="shrink-0 text-[#a08e80]">{language==='zh'?'罐':'cans'}</span>
+          </label>)}
+         </div>
+        </fieldset>
+        <label className="block text-xs font-semibold">{tr('Due date')}<input name="dueDate" type="date" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]"/></label>
+       </div>
+       <div className="flex shrink-0 justify-end gap-2 border-t border-[#eee2d7] bg-[#fffdf9] px-4 py-4 sm:px-6">
+        <button type="button" onClick={()=>setShowAdd(false)} className="rounded-lg border border-[#e5dbd1] px-4 py-2.5 text-sm font-semibold">{language==='zh'?'取消':'Cancel'}</button>
+        <button type="submit" disabled={busy||!numberingReady} className="rounded-lg bg-[#8e5e42] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#744832] disabled:opacity-50">{busy?(language==='zh'?'正在保存…':'Saving…'):(language==='zh'?'保存草稿':'Save draft')}</button>
+       </div>
+      </form>
+     </div>}
   </div>
 }
 
