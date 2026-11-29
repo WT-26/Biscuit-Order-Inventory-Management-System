@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { User } from '@supabase/supabase-js'
 import { getSupabase } from '@/lib/supabase'
 import { LanguageProvider, useLanguage } from '@/components/language-provider'
-import {buildProductionInsights,ingredientWindow,type ProductionInsights} from '@/lib/production-insights'
+import {buildProductionInsights,ingredientWindow,overdueOrders,type ProductionInsights} from '@/lib/production-insights'
 import {ProductionDashboardPanel,OrderPurchasePlanner} from './ProductionInsights'
 import {buildOrderLabels,displayOrderLabel} from '@/lib/order-labels'
 import { calculateRequirements, convert, planProduction, getPiecesPerCan, formatQuantity, formatAlertQuantity, bilingualIngredient, suggestedIngredients, sampleRecipes, sampleStock, type Recipe, type StockItem, type Unit, type OrderItem } from '@/lib/biscuit-data'
@@ -83,6 +83,10 @@ function BiscuitFlowPage() {
   const previous = useRef({orders:new Map<string,string>(),recipes:new Map<string,string>(),stock:new Map<string,string>(),shopping:new Map<string,string>()})
   const [search, setSearch] = useState('')
   const [showAdd, setShowAdd] = useState(false)
+  const [overdueOpen,setOverdueOpen]=useState(false)
+  const [overdueSelected,setOverdueSelected]=useState<string[]>([])
+  const [overdueBusy,setOverdueBusy]=useState(false)
+  const [overdueError,setOverdueError]=useState('')
   const [numberingReady,setNumberingReady]=useState(false)
   const [confirmingOrder,setConfirmingOrder]=useState<string|null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
@@ -258,11 +262,12 @@ function BiscuitFlowPage() {
   const totalBakedHistory=useMemo(()=>Object.fromEntries(recipes.map(r=>[r.id,bakingEvents.filter(e=>e.recipeId===r.id).reduce((n,e)=>n+e.cans,0)])),[recipes,bakingEvents])
   const insights=useMemo(()=>buildProductionInsights(orders,recipes,stock,bakedTotals,totalBakedHistory),[orders,recipes,stock,bakedTotals,totalBakedHistory])
   const orderLabels=useMemo(()=>buildOrderLabels(orders),[orders])
+  const overdueList=overdueOrders(orders)
   const productionRemaining=useMemo(()=>planProduction(orders.map(o=>({id:o.id,status:o.status,items:o.orderItems??[]})),recipes).map(p=>({...p,baked:bakedTotals[p.recipe.id]??0,remaining:Math.max(0,Math.ceil(p.cans)-(bakedTotals[p.recipe.id]??0))})),[orders,recipes,bakedTotals])
   const requirements = useMemo(() => calculateRequirements(orders.map(o => ({ id: o.id, status: o.status, items: o.orderItems ?? [] })), recipes, stock,bakedTotals), [orders, recipes, stock,bakedTotals])
-  const shortages = requirements.filter(r => r.shortage > 0)
+  const shortages = ingredientWindow(insights,'week').ingredients.filter(r=>r.shortage>0)
   const mismatchedUnits = requirements.filter(r => r.unitMismatch)
-  const urgentOrders = orders.filter(o => o.status !== 'Draft' && o.status !== 'Completed' && o.status !== 'Cancelled' && new Date(o.date).getTime() < Date.now() + 3 * 86400000)
+  const urgentOrders = ingredientWindow(insights,'week').orders.filter(o => {const due=new Date(o.date).getTime();return Number.isFinite(due)&&due<Date.now()+3*86400000})
 
   const searchTerm = search.trim().toLocaleLowerCase()
   const searchResults = useMemo(() => {
@@ -328,6 +333,43 @@ function BiscuitFlowPage() {
     finally{setConfirmingOrder(null)}
   }
 
+  async function acknowledgeAndDeleteOverdue(){
+    if(!client||!user||!isAdmin||overdueBusy||overdueSelected.length===0)return
+    const eligible=new Set(overdueList.map(order=>order.id))
+    const ids=overdueSelected.filter(id=>eligible.has(id))
+    if(ids.length!==overdueSelected.length||ids.length===0){
+      setOverdueError(language==='zh'?'所选订单已更新，请重新选择。':'The selected orders changed. Please review the list again.')
+      return
+    }
+    const ok=window.confirm(language==='zh'
+      ?`确定永久删除选中的 ${ids.length} 笔过期订单吗？客户联系方式也会删除，订单编号不会重复使用。此操作无法撤销。`
+      :`Permanently delete ${ids.length} selected overdue orders? Linked customer contacts will also be removed. Confirmed order numbers will not be reused. This cannot be undone.`)
+    if(!ok)return
+    setOverdueBusy(true);setOverdueError('')
+    try{
+      for(const id of ids){
+        // Completed/cancelled orders are never eligible. Existing baking
+        // allocations must not be silently erased via ON DELETE CASCADE.
+        const {data:allocations,error:allocError}=await client.from('biscuit_baking_allocations')
+          .select('order_id').eq('owner_id',user.id).eq('order_id',id).limit(1)
+        if(allocError)throw new Error('Unable to verify baking allocations: '+allocError.message)
+        if(allocations?.length)throw new Error('Cannot delete an order with allocated baked cans. Review the order first.')
+        const {data:removed,error}=await client.from('biscuit_orders').delete()
+          .eq('owner_id',user.id).eq('id',id).in('status',['Pending','In Progress'])
+          .select('id')
+        if(error)throw new Error(error.message)
+        if(!removed?.length)throw new Error('Order no longer eligible for deletion. Refresh and review.')
+        previous.current.orders.delete(id)
+        setOrders(current=>current.filter(order=>order.id!==id))
+        setGuestContacts(current=>{const next={...current};delete next[id];return next})
+        setOverdueSelected(current=>current.filter(value=>value!==id))
+      }
+      setOverdueOpen(false)
+    }catch(error){
+      setOverdueError(error instanceof Error?error.message:String(error))
+    }finally{setOverdueBusy(false)}
+  }
+
   if (!client) return <div className="mx-auto mt-24 max-w-md rounded-xl border p-8"><h1 className="text-2xl font-bold">Supabase setup required</h1><p className="mt-3">Add NEXT_PUBLIC_SUPABASE_URL and NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY to .env.local, then restart the development server.</p></div>
   if (!authChecked) return <div className="p-10">Checking login...</div>
   if (!user) return <div className="flex min-h-screen items-center justify-center bg-[#f8f5f0] p-4 text-[#302923]"><form onSubmit={signIn} className="w-full max-w-md rounded-2xl border border-[#e7dcd2] bg-white p-7 text-[#302923] shadow-sm"><h1 className="font-serif text-2xl font-bold text-[#302923]">BiscuitFlow</h1><p className="mt-2 text-sm text-[#64574d]">Private admin login / 管理员登录</p><label className="mt-5 block text-sm font-medium text-[#45372e]">Email<input name="email" type="email" required autoComplete="email" placeholder="you@example.com" className="mt-1 block w-full rounded-lg border border-[#c8b8a9] bg-white p-3 text-base text-[#302923] caret-[#302923] placeholder:text-[#817369] outline-none focus:border-[#8e5e42] focus:ring-2 focus:ring-[#8e5e42]/25"/></label><label className="mt-4 block text-sm font-medium text-[#45372e]">Password / 密码<input name="password" type="password" required autoComplete="current-password" placeholder="Enter your password" className="mt-1 block w-full rounded-lg border border-[#c8b8a9] bg-white p-3 text-base text-[#302923] caret-[#302923] placeholder:text-[#817369] outline-none focus:border-[#8e5e42] focus:ring-2 focus:ring-[#8e5e42]/25"/></label>{cloudError&&<p role="alert" className="mt-3 text-sm font-medium text-red-700">{cloudError}</p>}<button disabled={busy} className="mt-5 w-full rounded-lg bg-[#8e5e42] p-3 font-semibold text-white disabled:opacity-60">{busy?'Signing in...':'Sign in / 登录'}</button></form></div>
@@ -350,32 +392,59 @@ function BiscuitFlowPage() {
       <div className="mx-auto max-w-[1400px] p-5 sm:p-8">
         <div className="relative mb-5 md:hidden"><label className="mb-1 block text-xs font-semibold text-[#8e5e42]">{language==='zh'?'搜索订单、配方及原材料':'Search orders, recipes and ingredients'}</label><div className="relative"><Search className="absolute left-3 top-3 size-4 text-[#b3a69b]"/><input value={search} onChange={e=>setSearch(e.target.value)} aria-label={tr("Search orders, recipes...")} placeholder={tr("Search orders, recipes...")} className="h-10 w-full rounded-lg border border-[#e9e1d9] bg-white pl-9 pr-9 text-sm outline-none"/>{search&&<button aria-label="Clear search" onClick={()=>setSearch('')} className="absolute right-3 top-3"><X className="size-4"/></button>}</div>{searchTerm&&<div className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border bg-white p-2 shadow-lg">{searchResults.length?searchResults.map(result=><button key={result.key} onClick={()=>{setActive(result.page);setSearch('')}} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-[#f7f0e9]"><span className="text-xs font-semibold">{result.title}</span><div className="truncate text-xs text-[#978a7f]">{result.detail}</div></button>):<p className="p-3 text-xs text-gray-500">{language==='zh'?'没有找到匹配结果':'No matching results'}</p>}</div>}</div>{cloudError&&<div role="alert" className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{cloudError}</div>}
         {mismatchedUnits.length>0&&<div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900"><AlertTriangle className="mr-2 inline size-4"/><b>{language==='zh'?'配方与库存单位不一致，相关原材料需求无法计算：':'Recipe and inventory units do not match; ingredient requirements are incomplete:'}</b><ul className="ml-6 mt-2 list-disc">{mismatchedUnits.map(r=><li key={r.ingredient.id}>{r.unitMismatch}</li>)}</ul><button onClick={()=>setActive('Biscuit Recipes')} className="mt-2 font-semibold underline">{language==='zh'?'打开饼干配方并修改单位和数量':'Open Biscuit Recipes to correct units and quantities'}</button></div>}
-        {active === 'Dashboard' && (shortages.length > 0 || urgentOrders.length > 0) && <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4" / >{language==='zh'?`${shortages.length} 种原材料缺货 · ${urgentOrders.length} 笔订单即将到期或已逾期。`:`${shortages.length} ingredient shortages · ${urgentOrders.length} orders due soon or overdue.`} <button className="ml-2 font-semibold underline" onClick={() => setActive('Ingredient Calculator')} >{language==='zh'?'查看原材料需求':'Review requirements'}</button></div>}
-        {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} setActive={setActive} />}
+        {active === 'Dashboard' && (shortages.length > 0 || urgentOrders.length > 0) && <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4" / >{language==='zh'?`${shortages.length} 种原材料缺货 · ${urgentOrders.length} 笔订单即将到期。`:`${shortages.length} ingredient shortages · ${urgentOrders.length} orders due soon.`} <button className="ml-2 font-semibold underline" onClick={() => setActive('Ingredient Calculator')} >{language==='zh'?'查看原材料需求':'Review requirements'}</button></div>}
+        {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} setActive={setActive} />}
         {active === 'Customer Orders' && <OrdersPage orders={orders} recipes={recipes} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onConfirm={confirmOrder} confirmingOrder={confirmingOrder} numberingReady={numberingReady} onAdd={() => setShowAdd(true)} />}
         {active === 'Biscuit Recipes' && <RecipesPage recipes={recipes} setRecipes={setRecipes} stock={stock} />}
         {active === 'Ingredient Inventory' && <InventoryPage stock={stock} setStock={setStock} onDelete={deleteIngredient} />}
-        {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onShopping={() => setActive('Shopping List')} />}
-        {active === 'Shopping List' && <ShoppingPage requirements={requirements} insights={insights} orderLabels={orderLabels} stock={stock} onReceive={receiveIngredient} shoppingItems={shoppingItems} setShoppingItems={setShoppingItems} />}
+        {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} onShopping={() => setActive('Shopping List')} />}
+        {active === 'Shopping List' && <ShoppingPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} stock={stock} onReceive={receiveIngredient} shoppingItems={shoppingItems} setShoppingItems={setShoppingItems} />}
         {active === 'Production Planning' && <PlanningPage orders={orders} recipes={recipes} requirements={requirements} setActive={setActive} bakedTotals={bakedTotals} bakingEvents={bakingEvents} onRecord={recordBaking} saving={bakeSaving}/>}
         {active === 'Order Calendar' && <CalendarPage orders={orders} />}
         {active === 'Notifications' && <NotificationsPage orders={orders} requirements={requirements} insights={insights} orderLabels={orderLabels} productionRemaining={productionRemaining} onNavigate={setActive} />}
         {active === 'Settings' && <SettingsPage />}
       </div>
     </main>
+    {overdueOpen&&<div role="presentation" className="fixed inset-0 z-[65] flex items-center justify-center bg-[#39291f]/55 p-2 sm:p-4">
+     <section role="dialog" aria-modal="true" aria-labelledby="overdue-order-title" className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#eadccc] px-4 py-4 sm:px-6">
+       <div><h2 id="overdue-order-title" className="font-serif text-xl font-bold text-[#693f2e]">{language==='zh'?'逾期订单提醒':'Overdue order alert'}</h2>
+        <p className="mt-1 text-sm text-[#826d5f]">{language==='zh'?'仅列出交货日已过、但仍待处理或制作中的订单。请选择要确认并永久删除的订单。':'Review orders past their delivery date that are still Pending or In Progress. Select orders only if you intend to permanently delete them.'}</p></div>
+       <button type="button" disabled={overdueBusy} onClick={()=>setOverdueOpen(false)} aria-label="Close" className="shrink-0 rounded-lg border border-[#e5d6c7] p-2 text-[#735743]"><X className="size-5"/></button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6" style={{scrollbarColor:'#c7a287 #f8eee6',scrollbarWidth:'thin'}}>
+       {overdueList.length===0?<div className="rounded-xl border border-[#e6d8c9] bg-[#f8f1e9] p-5 text-sm text-[#675344]">{language==='zh'?'目前没有需要处理的逾期订单。':'No overdue orders need your attention.'}</div>:overdueList.map(order=><label key={order.id} className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#e5d6c7] bg-white p-4 hover:bg-[#fcf6ef]">
+        <input type="checkbox" className="peer sr-only" checked={overdueSelected.includes(order.id)} disabled={overdueBusy} onChange={e=>setOverdueSelected(current=>e.target.checked?[...current,order.id]:current.filter(id=>id!==order.id))}/>
+        <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded border-2 border-[#bb9378] bg-[#fbf1e7] text-[#fbf1e7] peer-checked:border-[#8e5e42] peer-checked:bg-[#8e5e42] peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-[#8e5e42]"><Check className="size-3.5"/></span>
+        <span className="min-w-0 flex-1 text-sm"><span className="flex flex-wrap justify-between gap-2"><b className="text-[#6f4531]">{displayOrderLabel(order.id,orderLabels)} · {order.customer}</b><b className="text-red-700">{order.date}</b></span>
+         <span className="mt-1 block break-words text-[#6e6055]">{order.items}</span>
+         <span className="mt-1 block break-words text-xs text-[#88766a]">{order.qty} · {order.status==='In Progress'?(language==='zh'?'制作中':'In Progress'):(language==='zh'?'待处理':'Pending')}</span>
+        </span>
+       </label>)}
+       <p className="text-xs leading-relaxed text-[#98554c]">{language==='zh'?'注意：永久删除会同时删除关联的客户联系方式；如已有烘焙分配，系统会阻止删除。已确认的订单编号不会重新使用。':'Warning: permanent deletion also removes linked customer contact information. Orders with baking allocations cannot be deleted. Confirmed order numbers are never reused.'}</p>
+       {overdueError&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{overdueError}</p>}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#eadccc] px-4 py-4 sm:px-6">
+       <span className="text-xs text-[#7b685c]">{overdueSelected.length} {language==='zh'?'笔已选择':'selected'}</span>
+       <div className="flex flex-wrap gap-2"><button type="button" disabled={overdueBusy} onClick={()=>setOverdueOpen(false)} className="rounded-lg border border-[#e2cfbc] px-4 py-2.5 text-sm">{language==='zh'?'关闭':'Close'}</button>
+        <button type="button" disabled={overdueBusy||overdueSelected.length===0} onClick={()=>void acknowledgeAndDeleteOverdue()} className="rounded-lg bg-[#9a4c3d] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{overdueBusy?(language==='zh'?'处理中…':'Processing…'):(language==='zh'?'确认并永久删除':'Acknowledge & delete')}</button>
+       </div>
+      </div>
+     </section>
+    </div>}
     {showAdd && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-[#39291f]/50 p-2 sm:p-4">
       <form role="dialog" aria-modal="true" aria-labelledby="new-order-title" onSubmit={addOrder} className="flex max-h-[calc(100dvh-1rem)] w-full max-w-xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#eee2d7] px-4 py-4 sm:px-6">
         <div><h2 id="new-order-title" className="font-serif text-xl font-bold">{language==='zh'?'新增草稿订单':'New draft order'}</h2><p className="mt-1 text-xs text-[#a08e80]">{language==='zh'?'选择饼干、数量及交货日期。确认前不会占用订单编号。':'Choose biscuits, quantities and a delivery date. Drafts do not consume an order number.'}</p></div>
         <button type="button" onClick={()=>setShowAdd(false)} aria-label={language==='zh'?'关闭':'Close'} className="shrink-0 rounded-lg border border-[#e5dbd1] bg-white p-2 text-[#766456] hover:bg-[#f5eee7]"><X className="size-5"/></button>
        </div>
-       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6" style={{scrollbarColor:'#c7a287 #f8eee6',scrollbarWidth:'thin'}}>
         <label className="block text-xs font-semibold">{tr('Customer name')}<input name="customer" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" placeholder="e.g. Sarah Lim"/></label>
         <fieldset className="min-w-0">
          <legend className="mb-2 text-xs font-semibold">{tr('Biscuit types and quantities')} <span className="font-normal text-[#a08e80]">({language==='zh'?'选择饼干并设置罐数':'select biscuits and set can quantities'})</span></legend>
          <div className="space-y-2">
-          {recipes.map(recipe=><label key={recipe.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-xs sm:flex-nowrap">
-           <input name="item" value={recipe.name} type="checkbox" className="size-4 shrink-0 accent-[#8e5e42]"/>
+          {recipes.map(recipe=><label key={recipe.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-[#dbc6b5] bg-[#fcf5ed] px-3 py-2 text-xs sm:flex-nowrap">
+           <input name="item" value={recipe.name} type="checkbox" className="peer sr-only"/><span className="flex size-5 shrink-0 items-center justify-center rounded border-2 border-[#bf9b81] bg-[#f7e8db] text-[#f7e8db] peer-checked:border-[#8e5e42] peer-checked:bg-[#8e5e42] peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-[#8e5e42]"><Check className="size-3.5"/></span>
            <span className="min-w-[120px] flex-1 break-words">{recipe.name}</span>
            <input name={`quantity-${recipe.name}`} type="number" min="1" step="1" defaultValue="1" aria-label={`${recipe.name} cans`} className="h-9 w-20 shrink-0 rounded-md border border-[#e5dbd1] px-2 text-right text-xs outline-none focus:border-[#bd8b6d]"/>
            <span className="shrink-0 text-[#a08e80]">{language==='zh'?'罐':'cans'}</span>
@@ -394,8 +463,8 @@ function BiscuitFlowPage() {
 }
 
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) { const {tr}=useLanguage(); return <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><div className="mb-2 text-[10px] font-bold uppercase tracking-[.2em] text-[#b08368]">{tr(eyebrow)}</div><h1 className="font-serif text-3xl font-bold tracking-tight text-[#352a24]">{tr(title)}</h1><p className="mt-1.5 text-sm text-[#978a7f]">{tr(description)}</p></div>{action}</div> }
-function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
- counts:Record<string,number>;orders:Order[];stock:StockItem[];insights:ProductionInsights;orderLabels:Record<string,string>;setActive:(v:string)=>void
+function Dashboard({counts,orders,stock,insights,orderLabels,onReviewOverdue,setActive}:{
+ counts:Record<string,number>;orders:Order[];stock:StockItem[];insights:ProductionInsights;orderLabels:Record<string,string>;onReviewOverdue:()=>void;setActive:(v:string)=>void
 }){
  const {tr,language}=useLanguage()
  const utcDate=useUtcDate(language)
@@ -405,7 +474,13 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
  const pct=stock.length?Math.round(healthy/stock.length*100):100
  return <>
   <PageHeading eyebrow={utcDate} title={language==='zh'?'烘焙工作台':'Bakery workspace'} description={language==='zh'?'订单、生产进度和下一批原材料，一目了然。':'Orders, baking progress and what to prepare next—at a glance.'}
-   action={<button type="button" onClick={()=>setActive('Ingredient Calculator')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'准备未来7天内订单':'Prepare orders due within 7 days'}</button>}
+   action={<div className="flex flex-wrap items-center gap-2">
+     <button type="button" onClick={onReviewOverdue} className="relative flex items-center gap-2 rounded-lg border border-[#dfbbaa] bg-[#fff9f3] px-3 py-2.5 text-xs font-semibold text-[#914b3d]">
+      <AlertTriangle className="size-4"/>{language==='zh'?'逾期订单':'Overdue'}
+      {overdueOrders(orders).length>0&&<><span aria-hidden="true" className="absolute -right-1 -top-1 size-2.5 rounded-full bg-red-600 ring-2 ring-white"/><span className="rounded-full bg-red-600 px-1.5 text-xs text-white">{overdueOrders(orders).length}</span></>}
+     </button>
+     <button type="button" onClick={()=>setActive('Ingredient Calculator')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'准备未来7天内订单':'Prepare orders due within 7 days'}</button>
+    </div>}
   />
   <ProductionDashboardPanel data={insights} language={language} orderLabels={orderLabels} onPlan={()=>setActive('Ingredient Calculator')}/>
   <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -418,7 +493,7 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
   </div>
   <div className="mt-5 grid gap-5 xl:grid-cols-[1.5fr_1fr]">
    <section className="rounded-2xl border border-[#ebe3da] bg-[#fffdf9] p-5">
-    <div className="flex items-center justify-between"><div><h2 className="font-serif text-lg font-bold">{language==='zh'?'未来7天内的待交货订单（含逾期）':'Orders due within 7 days (plus overdue)'}</h2><p className="text-xs text-[#978a7f]">{language==='zh'?'按交货日期先后排序':'Sorted by earliest due date'}</p></div>
+    <div className="flex items-center justify-between"><div><h2 className="font-serif text-lg font-bold">{language==='zh'?'未来7日内的待交货订单':'Orders due within 7 days'}</h2><p className="text-xs text-[#978a7f]">{language==='zh'?'按交货日期先后排序':'Sorted by earliest due date'}</p></div>
      <button onClick={()=>setActive('Customer Orders')} className="text-xs font-semibold text-[#8e5e42] underline">{language==='zh'?'查看全部':'View all'}</button></div>
     <div className="mt-3 space-y-2">
     {nearest.map(o=><div key={o.id} className="flex flex-wrap justify-between gap-3 rounded-xl border border-[#efe8df] p-3 text-sm">
@@ -622,12 +697,12 @@ function InventoryPage({ stock, setStock, onDelete }: { stock: StockItem[]; setS
   </>
 }
 
-function CalculatorPage({requirements,insights,orderLabels,onShopping}:{requirements:ReturnType<typeof calculateRequirements>;insights:ProductionInsights;orderLabels:Record<string,string>;onShopping:()=>void}) { const {tr,language}=useLanguage();
+function CalculatorPage({requirements,insights,orderLabels,onShopping,onReviewOverdue}:{requirements:ReturnType<typeof calculateRequirements>;insights:ProductionInsights;orderLabels:Record<string,string>;onShopping:()=>void;onReviewOverdue:()=>void}) { const {tr,language}=useLanguage();
   const used=requirements.filter(r=>r.required>0||r.unitMismatch),missing=used.filter(r=>r.shortage>0),errors=used.filter(r=>r.unitMismatch)
-  return <><OrderPurchasePlanner data={insights} language={language} orderLabels={orderLabels}/><PageHeading eyebrow="Workspace / Planning" title="Ingredient calculator (all orders)" description="Calculated from saved recipes and all pending or in-progress orders." action={<button onClick={onShopping} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{tr("View shopping list")}</button>}/><div className="rounded-2xl border bg-white p-5">{missing.length>0?<p className="mb-5 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900"><AlertTriangle className="mr-2 inline size-4"/>{missing.length} {language==='zh'?'种原材料库存不足':'insufficient ingredient(s)'}</p>:<p className="mb-5 text-sm text-green-700">{errors.length>0?(language==='zh'?'部分原材料需求无法计算，请先修正配方单位。':'Some ingredient requirements cannot be calculated until recipe units are corrected.'):tr("No shortages for current orders.")}</p>}<div className="overflow-x-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead><tr className="border-b"><th className="py-3">{tr("Ingredient")}</th><th>{tr("Required")}</th><th>{tr("Available")}</th><th>{tr("Shortage")}</th></tr></thead><tbody>{used.map(r=><tr key={r.ingredient.id} className="border-b last:border-0"><td className="py-3 font-semibold">{bilingualIngredient(r.ingredient.name)}</td><td>{r.unitMismatch?(language==='zh'?'单位不一致':'Unit mismatch'):formatAlertQuantity(r.required,r.ingredient.unit)}</td><td>{formatAlertQuantity(r.available,r.ingredient.unit)}</td><td className={r.shortage>0||r.unitMismatch?'font-bold text-red-700':'text-green-700'}>{r.unitMismatch?(language==='zh'?'请修改配方':'Fix recipe'):formatAlertQuantity(r.shortage,r.ingredient.unit)}</td></tr>)}</tbody></table></div></div></>
+  return <><OrderPurchasePlanner data={insights} language={language} orderLabels={orderLabels} onReviewOverdue={onReviewOverdue}/><PageHeading eyebrow="Workspace / Planning" title="Ingredient calculator (all orders)" description="Calculated from saved recipes and all pending or in-progress orders." action={<button onClick={onShopping} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{tr("View shopping list")}</button>}/><div className="rounded-2xl border bg-white p-5">{missing.length>0?<p className="mb-5 rounded-lg bg-amber-50 p-3 text-sm font-semibold text-amber-900"><AlertTriangle className="mr-2 inline size-4"/>{missing.length} {language==='zh'?'种原材料库存不足':'insufficient ingredient(s)'}</p>:<p className="mb-5 text-sm text-green-700">{errors.length>0?(language==='zh'?'部分原材料需求无法计算，请先修正配方单位。':'Some ingredient requirements cannot be calculated until recipe units are corrected.'):tr("No shortages for current orders.")}</p>}<div className="overflow-x-auto"><table className="w-full min-w-[520px] text-left text-sm"><thead><tr className="border-b"><th className="py-3">{tr("Ingredient")}</th><th>{tr("Required")}</th><th>{tr("Available")}</th><th>{tr("Shortage")}</th></tr></thead><tbody>{used.map(r=><tr key={r.ingredient.id} className="border-b last:border-0"><td className="py-3 font-semibold">{bilingualIngredient(r.ingredient.name)}</td><td>{r.unitMismatch?(language==='zh'?'单位不一致':'Unit mismatch'):formatAlertQuantity(r.required,r.ingredient.unit)}</td><td>{formatAlertQuantity(r.available,r.ingredient.unit)}</td><td className={r.shortage>0||r.unitMismatch?'font-bold text-red-700':'text-green-700'}>{r.unitMismatch?(language==='zh'?'请修改配方':'Fix recipe'):formatAlertQuantity(r.shortage,r.ingredient.unit)}</td></tr>)}</tbody></table></div></div></>
 }
 
-function ShoppingPage({requirements,insights,orderLabels,stock,onReceive,shoppingItems,setShoppingItems}:{requirements:ReturnType<typeof calculateRequirements>;insights:ProductionInsights;orderLabels:Record<string,string>;stock:StockItem[];onReceive:(id:string,quantity:number,unit:Unit,shoppingId?:string)=>Promise<void>;shoppingItems:ShoppingItem[];setShoppingItems:React.Dispatch<React.SetStateAction<ShoppingItem[]>>}){
+function ShoppingPage({requirements,insights,orderLabels,onReviewOverdue,stock,onReceive,shoppingItems,setShoppingItems}:{requirements:ReturnType<typeof calculateRequirements>;insights:ProductionInsights;orderLabels:Record<string,string>;onReviewOverdue:()=>void;stock:StockItem[];onReceive:(id:string,quantity:number,unit:Unit,shoppingId?:string)=>Promise<void>;shoppingItems:ShoppingItem[];setShoppingItems:React.Dispatch<React.SetStateAction<ShoppingItem[]>>}){
  const {language,tr}=useLanguage()
  const [ingredientId,setIngredientId]=useState('')
  const [amount,setAmount]=useState(1)
@@ -668,7 +743,7 @@ function ShoppingPage({requirements,insights,orderLabels,stock,onReceive,shoppin
    if(!Number.isFinite(quantity)||quantity<=0)return
    try{await onReceive(id,quantity,unit,shoppingId)}catch(err){alert(err instanceof Error?err.message:'Stock receive failed')}
  }
- return <><OrderPurchasePlanner data={insights} language={language} orderLabels={orderLabels} onReceive={openReceive}/><PageHeading eyebrow="Workspace / Inventory" title="Shopping list (all orders)" description={language==='zh'?'自动计算缺货量，可手动添加采购项目，收货后将数量加到原库存。':'Automatic shortages plus admin-added purchases. Receiving stock adds to existing inventory and recalculates warnings.'} action={<button onClick={()=>window.print()} className="rounded-lg border px-4 py-2 text-sm"><FileText className="mr-2 inline size-4"/>{tr("Print")}</button>}/>
+ return <><OrderPurchasePlanner data={insights} language={language} orderLabels={orderLabels} onReviewOverdue={onReviewOverdue} onReceive={openReceive}/><PageHeading eyebrow="Workspace / Inventory" title="Shopping list (all orders)" description={language==='zh'?'自动计算缺货量，可手动添加采购项目，收货后将数量加到原库存。':'Automatic shortages plus admin-added purchases. Receiving stock adds to existing inventory and recalculates warnings.'} action={<button onClick={()=>window.print()} className="rounded-lg border px-4 py-2 text-sm"><FileText className="mr-2 inline size-4"/>{tr("Print")}</button>}/>
  {unitErrors.length>0&&<div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900">{language==='zh'?'配方单位不匹配，采购清单中的部分需求暂时无法计算。请先修正配方。':'Some shopping quantities cannot be calculated because recipe units do not match ingredient inventory. Correct the recipes first.'}</div>}
  <div className="mb-5 rounded-2xl border bg-white p-5"><h2 className="mb-3 font-semibold">{language==='zh'?'手动添加采购项目':'Add an ingredient to the shopping list'}</h2><form onSubmit={addManual} className="flex flex-wrap items-end gap-3"><label className="flex-1 text-xs">{language==='zh'?'原材料':'Ingredient'}<select aria-label="Ingredient to purchase" required value={ingredientId} onChange={e=>setIngredientId(e.target.value)} className="mt-1 block w-full rounded-lg border bg-white p-2 text-sm"><option value="">{language==='zh'?'选择原材料':'Select ingredient'}</option>{stock.map(i=><option key={i.id} value={i.id}>{bilingualIngredient(i.name)}</option>)}</select></label><label className="text-xs">{language==='zh'?'数量':'Quantity'} ({existing?.unit??(language==='zh'?'单位':'unit')})<input aria-label="Purchase quantity" required type="number" min="0.001" step="any" value={amount} onChange={e=>setAmount(Number(e.target.value))} className="mt-1 block w-32 rounded-lg border bg-white p-2 text-sm"/></label><button type="submit" className="rounded-lg bg-[#8e5e42] px-4 py-2 text-sm font-semibold text-white">{language==='zh'?'添加到清单':'Add to list'}</button></form><p className="mt-2 text-xs text-gray-500">{language==='zh'?'添加采购项目不会增加库存。购买后请点击收货，将数量加入现有库存。':'Adding a shopping item does not increase stock. Use Receive after purchase to add quantities to existing inventory.'}</p></div>
  <div className="mb-5 rounded-2xl border bg-white p-5"><h2 className="mb-3 font-semibold">{language==='zh'?'自动计算的缺货原材料':'Automatically calculated shortages'} ({missing.length})</h2>{missing.length===0?<p className="text-sm text-green-700">{tr("All current ingredient requirements can be met.")}</p>:<div className="space-y-3">{missing.map(r=><div key={r.ingredient.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 p-4"><div><b>{bilingualIngredient(r.ingredient.name)}</b><p className="text-xs text-gray-600">{language==='zh'?'所需':'Required'} {formatAlertQuantity(r.required,r.ingredient.unit)} · {language==='zh'?'库存':'In stock'} {formatAlertQuantity(r.available,r.ingredient.unit)}</p></div><span className="font-semibold text-red-700">{language==='zh'?'仍缺少':'Still need'} {formatAlertQuantity(r.shortage,r.ingredient.unit)}</span><button onClick={()=>openReceive(r.ingredient.id,r.shortage,r.ingredient.unit)} className="rounded-lg bg-[#8e5e42] px-3 py-2 text-xs text-white">{language==='zh'?'收货入库':'Receive stock'}</button></div>)}</div>}</div>
@@ -730,23 +805,21 @@ function NotificationsPage({ orders, requirements, insights, orderLabels, produc
   const now=new Date()
   const notices=[
     ...productionRemaining.filter(p=>p.remaining>0).map(p=>({key:'baking:'+p.recipe.id+':'+p.remaining,title:language==='zh'?'尚需烘焙':'Baking still needed',message:language==='zh'?p.recipe.name+'：订单仍需制作 '+p.remaining+' 罐（目前可用已烘焙库存 '+p.baked+' 罐）。':p.recipe.name+': '+p.remaining+' can(s) still needed for active orders ('+p.baked+' available baked).',type:'production'})),
-    ...insights.ingredients.filter(r=>r.shortage>0).map(r=>{
-      const next=ingredientWindow(insights,'week').ingredients.find(x=>x.ingredient.id===r.ingredient.id)
+    ...ingredientWindow(insights,'week',now).ingredients.filter(r=>r.shortage>0).map(r=>{
       const date=r.firstAffectedOrder?.date??(language==='zh'?'待确认':'Not specified')
       const id=r.firstAffectedOrder?.id?displayOrderLabel(r.firstAffectedOrder.id,orderLabels):''
-      const immediate=next?.shortage??0
       return {key:'stock:'+r.ingredient.id+':'+r.shortage.toFixed(3)+':'+date,
         title:language==='zh'?'按订单计算的原材料缺货':'Order-based ingredient shortage',
         message:language==='zh'?
-          bilingualIngredient(r.ingredient.name)+'：共有 '+r.orders.length+' 笔订单需要。全部订单缺少 '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'；未来7天内（含逾期）需补 '+formatAlertQuantity(immediate,r.ingredient.unit)+'。最早受影响订单 '+id+' 的交货日期：'+date+'。':
-          bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s). Overall shortage '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'; next 7 days (including overdue) need '+formatAlertQuantity(immediate,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
+          bilingualIngredient(r.ingredient.name)+'：未来7日内 '+r.orders.length+' 笔订单需要，尚缺 '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'。最早受影响订单 '+id+' 的交货日期：'+date+'。':
+          bilingualIngredient(r.ingredient.name)+': needed by '+r.orders.length+' order(s) due within 7 days. Short by '+formatAlertQuantity(r.shortage,r.ingredient.unit)+'. Earliest affected delivery: '+date+' ('+id+').',
         type:'stock'}
     }),
     ...orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').flatMap(o=>{
       const deadline=new Date(o.date)
       if(Number.isNaN(deadline.getTime()))return []
       const days=Math.ceil((new Date(deadline.getFullYear(),deadline.getMonth(),deadline.getDate()).getTime()-new Date(now.getFullYear(),now.getMonth(),now.getDate()).getTime())/86400000)
-      if(days>3)return []
+      if(days<0||days>3)return []
       const due=days<0?(language==='zh'?'已逾期':'Overdue'):days===0?(language==='zh'?'今日到期':'Due today'):(language==='zh'?days+' 天后到期':'Due in '+days+' day(s)')
       return [{key:'due:'+o.id+':'+days,title:due,message:o.customer+' · '+o.items+' · '+o.date,type:'order'}]
     })

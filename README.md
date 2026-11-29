@@ -20,7 +20,7 @@ The project uses **Next.js 16**, **React 19**, **Tailwind CSS**, and **Supabase*
 
 ## Seven-day delivery awareness: ingredient purchase planning
 
-The **Ingredient Calculator** and **Shopping List** share a date-based purchasing planner. Its default view is **Next 7 days**: **every unfinished order due today through seven days ahead**, plus **overdue unfinished orders**. Orders are grouped by delivery day, and **all orders on the same day appear together**, without a limit of three. **Next delivery day** includes every order due on the earliest outstanding date; **All orders** shows the entire active order backlog. Draft, Completed, and Cancelled orders are excluded.
+The **Ingredient Calculator** and **Shopping List** share a date-based purchasing planner with exactly two filters: **Next 7 days (default)** and **All orders**. The default window includes **every unfinished order due today through seven days ahead**, but **does not show overdue orders**. Orders are grouped by delivery date, including every order due on the same day without truncation. **All orders** shows the active backlog, including overdue orders until reviewed. Draft, Completed, and Cancelled orders are excluded from planning.
 
 Each selected order card shows:
 
@@ -29,6 +29,14 @@ Each selected order card shows:
 - Biscuit names and can quantities
 
 **Permanent order numbers:** New orders start as **Draft** and do not yet have an order number. In **Customer Orders**, the admin clicks **Confirm order** to atomically assign **Order 01**, **Order 02**, etc. A draft cancelled before confirmation never consumes a number. Cancelling an already confirmed order keeps its number permanently (it is never reassigned). The original `id` remains unchanged in Supabase and continues to link recipes, guest contacts, baking allocations, and production data. The customer website's `WEB-...` reference is only an internal request reference before confirmation; it is not a confirmed order number.
+
+### Reviewing overdue orders
+
+When an order's delivery date has passed while its status is **Pending** or **In Progress**, an **Overdue** alert appears on the Dashboard and beside the planner's two date filters, with a red notification dot/count. Click it to open a scrollable review dialog. The dialog lists all eligible overdue orders, including customer name, order number, due date, biscuit types and quantities.
+
+To remove orders, **select them individually** and click **Acknowledge & delete**, then accept the separate irreversible-deletion confirmation. Only selected orders are permanently deleted; **no automatic deletion** occurs. The app verifies that no baking allocations exist and restricts deletion to still Pending/In Progress records. Deletion uses the existing Supabase owner/admin RLS policy and original internal order ID. If the order is linked to guest contact details, those details are also deleted by the existing foreign-key cascade. Previously issued order numbers are not reused because the per-owner confirmation counter advances independently.
+
+**Important:** This is permanent record deletion, not hiding or cancelling. Back up important historical records before deleting; it is not possible to restore the deleted customer/order data through the app. Ingredient stock is **not** restocked and recorded baked events are **not** undone by order deletion. Completing orders and baking inventory are separate actions.
 
 ### Ingredient shortage display
 
@@ -50,7 +58,7 @@ If a recipe ingredient's unit is incompatible with its inventory unit (for examp
 
 ### Refrigerator-capacity workflow
 
-1. Check **Next 7 days** to see all orders due during the next week and any overdue unfinished orders, grouped by delivery day.
+1. Check **Next 7 days** to see all orders due during the next week, grouped by delivery day, with overdue orders excluded.
 2. Review only ingredients that are short for that production window.
 3. Purchase or receive those ingredients as needed. Click **Receive purchased stock**, enter the **actual quantity bought** (which can exceed the shortage), choose a compatible unit, and confirm. Example: shortage 5 g salt, buy 1 kg → add 1,000 g to inventory.
 4. Record baking after production.
@@ -58,7 +66,7 @@ If a recipe ingredient's unit is incompatible with its inventory unit (for examp
 
 The purchase planner is a **read-only forecast**, not an automatic stock reservation. Actual ingredient inventory is deducted by the existing Supabase `record_baked_cans` workflow when baking is recorded. Receiving stock is a separate explicit action.
 
-The **earliest affected date is the customer's delivery date**, not an automatically calculated purchase-by date. The seven-day window follows the browser's local calendar date, including the full seventh day; orders with invalid or missing due dates appear only under **All orders**. The Dashboard's upcoming-order panel and shortage-notification window use the same seven-day rule. The app currently does not enforce refrigerator capacity limits or reserve stock for future batches.
+The **earliest affected date is the customer's delivery date**, not an automatically calculated purchase-by date. The seven-day window follows the browser's local calendar date, including the full seventh day; orders with invalid or missing due dates appear only under **All orders**. The Dashboard's upcoming-order panel and shortage-notification window use the same seven-day rule, excluding overdue orders. The app currently does not enforce refrigerator capacity limits or reserve stock for future batches.
 
 ## Production dashboard
 
@@ -140,7 +148,7 @@ Previous Supabase migrations live in `supabase/migrations/`. Back up the databas
 
 - `app/admin/page.tsx` — admin navigation, order/inventory flows, and page integrations
 - `app/admin/ProductionInsights.tsx` — production chart and order-based purchase planner UI
-- `lib/production-insights.ts` — date-prioritized, batch-aware planning calculations
+- `lib/production-insights.ts` — date-prioritized, batch-aware planning calculations and upcoming/overdue date filtering
 - `lib/order-labels.ts` — permanent order-number display labels
 - `lib/biscuit-data.ts` — recipes, stock units, conversion, and general ingredient calculations
 - `lib/supabase.ts` — client configuration

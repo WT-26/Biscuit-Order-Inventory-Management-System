@@ -118,53 +118,50 @@ export function buildProductionInsights(
  }
 }
 
-/** Date-only planning. An order's due date is a local calendar day, not UTC. */
-export type PurchaseWindowMode='next'|'week'|'all'
+/** Local-calendar comparison for customer delivery dates. */
+export type PurchaseWindowMode='week'|'all'
 export function deliveryDay(value:string):number|null{
  const timestamp=Date.parse(value)
  if(!Number.isFinite(timestamp))return null
  const date=new Date(timestamp)
  return new Date(date.getFullYear(),date.getMonth(),date.getDate()).getTime()
 }
-/**
- * Default: all orders due today through the next seven days, plus unfinished
- * overdue orders. Never truncate a delivery day to an arbitrary order count.
- * Next selects ALL orders for the earliest outstanding delivery day.
- * Unknown due dates appear only in All orders to avoid misleading deadlines.
+export function overdueOrders(orders:PlannedOrder[],today:Date=new Date()):PlannedOrder[]{
+ const start=new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime()
+ return sortedOpenOrders(orders).filter(order=>{
+  const due=deliveryDay(order.date)
+  return due!==null&&due<start
+ })
+}
+/** Seven-day planning contains ONLY today and future due dates, not past dates.
+ * All contains the whole outstanding order backlog. No same-day order cap.
  */
 export function purchaseWindowOrders(
  orders:PlannedOrder[],mode:PurchaseWindowMode,today:Date=new Date()
 ):PlannedOrder[]{
  if(mode==='all')return orders
- const due=orders.map(order=>({order,day:deliveryDay(order.date)}))
- if(mode==='next'){
-  const earliest=due.find(item=>item.day!==null)?.day
-  return earliest===undefined?[]:due.filter(item=>item.day===earliest).map(item=>item.order)
- }
+ const start=new Date(today.getFullYear(),today.getMonth(),today.getDate()).getTime()
  const end=new Date(today.getFullYear(),today.getMonth(),today.getDate()+7).getTime()
- return due.filter(item=>item.day!==null&&item.day<=end).map(item=>item.order)
+ return orders.filter(order=>{
+  const due=deliveryDay(order.date)
+  return due!==null&&due>=start&&due<=end
+ })
 }
-
-/** Calculate a shopping window, retaining chronological batch allocations.
- * The chosen 'next' or 'week' window is an earliest-due prefix of open orders,
- * so it includes all prior batch increments and does not truncate same-day
- * orders when computing shortages.
+/** Recompute whole-batch requirements from the selected orders.
+ * Simply subtracting loads from the all-order plan would incorrectly reserve
+ * flour and baked cans for overdue orders excluded from the 7-day window.
  */
 export function ingredientWindow(
- insights:ProductionInsights, mode:PurchaseWindowMode,today:Date=new Date()
+ insights:ProductionInsights,mode:PurchaseWindowMode,today:Date=new Date()
 ):{orders:PlannedOrder[];ingredients:PlannedIngredient[]}{
+ if(mode==='all')return {orders:insights.orders,ingredients:insights.ingredients}
  const selected=purchaseWindowOrders(insights.orders,mode,today)
- const ids=new Set(selected.map(o=>o.id))
- return {orders:selected,ingredients:insights.ingredients.map(item=>{
-  const loads=item.orders.filter(o=>ids.has(o.id))
-  const required=loads.reduce((sum,o)=>sum+o.required,0)
-  let running=0
-  let firstAffectedOrder:PlannedIngredient['firstAffectedOrder']
-  for(const o of loads){
-   running+=o.required
-   if(!firstAffectedOrder&&running>item.available+1e-8)
-    firstAffectedOrder={id:o.id,customer:o.customer,date:o.date}
-  }
-  return {...item,orders:loads,required,shortage:Math.max(0,required-item.available),firstAffectedOrder}
- })}
+ const scoped=buildProductionInsights(
+  selected,
+  insights.recipes.map(plan=>plan.recipe),
+  insights.ingredients.map(plan=>plan.ingredient),
+  Object.fromEntries(insights.recipes.map(plan=>[plan.recipe.id,plan.bakedAvailable])),
+  Object.fromEntries(insights.recipes.map(plan=>[plan.recipe.id,plan.totalBaked]))
+ )
+ return {orders:scoped.orders,ingredients:scoped.ingredients}
 }
