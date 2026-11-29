@@ -405,6 +405,33 @@ function BiscuitFlowPage() {
         {active === 'Settings' && <SettingsPage />}
       </div>
     </main>
+    {overdueOpen&&<div role="presentation" className="fixed inset-0 z-[65] flex items-center justify-center bg-[#39291f]/55 p-2 sm:p-4">
+     <section role="dialog" aria-modal="true" aria-labelledby="overdue-order-title" className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
+      <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#eadccc] px-4 py-4 sm:px-6">
+       <div><h2 id="overdue-order-title" className="font-serif text-xl font-bold text-[#693f2e]">{language==='zh'?'逾期订单提醒':'Overdue order alert'}</h2>
+        <p className="mt-1 text-sm text-[#826d5f]">{language==='zh'?'仅列出交货日已过、但仍待处理或制作中的订单。请选择要确认并永久删除的订单。':'Review orders past their delivery date that are still Pending or In Progress. Select orders only if you intend to permanently delete them.'}</p></div>
+       <button type="button" disabled={overdueBusy} onClick={()=>setOverdueOpen(false)} aria-label="Close" className="shrink-0 rounded-lg border border-[#e5d6c7] p-2 text-[#735743]"><X className="size-5"/></button>
+      </div>
+      <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 sm:px-6" style={{scrollbarColor:'#c7a287 #f8eee6',scrollbarWidth:'thin'}}>
+       {overdueList.length===0?<div className="rounded-xl border border-[#e6d8c9] bg-[#f8f1e9] p-5 text-sm text-[#675344]">{language==='zh'?'目前没有需要处理的逾期订单。':'No overdue orders need your attention.'}</div>:overdueList.map(order=><label key={order.id} className="flex cursor-pointer items-start gap-3 rounded-xl border border-[#e5d6c7] bg-white p-4 hover:bg-[#fcf6ef]">
+        <input type="checkbox" className="peer sr-only" checked={overdueSelected.includes(order.id)} disabled={overdueBusy} onChange={e=>setOverdueSelected(current=>e.target.checked?[...current,order.id]:current.filter(id=>id!==order.id))}/>
+        <span className="mt-0.5 flex size-5 shrink-0 items-center justify-center rounded border-2 border-[#bb9378] bg-[#fbf1e7] text-[#fbf1e7] peer-checked:border-[#8e5e42] peer-checked:bg-[#8e5e42] peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-[#8e5e42]"><Check className="size-3.5"/></span>
+        <span className="min-w-0 flex-1 text-sm"><span className="flex flex-wrap justify-between gap-2"><b className="text-[#6f4531]">{displayOrderLabel(order.id,orderLabels)} · {order.customer}</b><b className="text-red-700">{order.date}</b></span>
+         <span className="mt-1 block break-words text-[#6e6055]">{order.items}</span>
+         <span className="mt-1 block break-words text-xs text-[#88766a]">{order.qty} · {order.status==='In Progress'?(language==='zh'?'制作中':'In Progress'):(language==='zh'?'待处理':'Pending')}</span>
+        </span>
+       </label>)}
+       <p className="text-xs leading-relaxed text-[#98554c]">{language==='zh'?'注意：永久删除会同时删除关联的客户联系方式；如已有烘焙分配，系统会阻止删除。已确认的订单编号不会重新使用。':'Warning: permanent deletion also removes linked customer contact information. Orders with baking allocations cannot be deleted. Confirmed order numbers are never reused.'}</p>
+       {overdueError&&<p role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{overdueError}</p>}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#eadccc] px-4 py-4 sm:px-6">
+       <span className="text-xs text-[#7b685c]">{overdueSelected.length} {language==='zh'?'笔已选择':'selected'}</span>
+       <div className="flex flex-wrap gap-2"><button type="button" disabled={overdueBusy} onClick={()=>setOverdueOpen(false)} className="rounded-lg border border-[#e2cfbc] px-4 py-2.5 text-sm">{language==='zh'?'关闭':'Close'}</button>
+        <button type="button" disabled={overdueBusy||overdueSelected.length===0} onClick={()=>void acknowledgeAndDeleteOverdue()} className="rounded-lg bg-[#9a4c3d] px-4 py-2.5 text-sm font-semibold text-white disabled:opacity-50">{overdueBusy?(language==='zh'?'处理中…':'Processing…'):(language==='zh'?'确认并永久删除':'Acknowledge & delete')}</button>
+       </div>
+      </div>
+     </section>
+    </div>}
     {showAdd && <div role="presentation" className="fixed inset-0 z-50 flex items-center justify-center bg-[#39291f]/50 p-2 sm:p-4">
       <form role="dialog" aria-modal="true" aria-labelledby="new-order-title" onSubmit={addOrder} className="flex max-h-[calc(100dvh-1rem)] w-full max-w-xl min-h-0 flex-col overflow-hidden rounded-2xl bg-[#fffdf9] shadow-2xl sm:max-h-[calc(100dvh-2rem)]">
        <div className="flex shrink-0 items-start justify-between gap-4 border-b border-[#eee2d7] px-4 py-4 sm:px-6">
