@@ -438,13 +438,13 @@ function BiscuitFlowPage() {
         <div><h2 id="new-order-title" className="font-serif text-xl font-bold">{language==='zh'?'新增草稿订单':'New draft order'}</h2><p className="mt-1 text-xs text-[#a08e80]">{language==='zh'?'选择饼干、数量及交货日期。确认前不会占用订单编号。':'Choose biscuits, quantities and a delivery date. Drafts do not consume an order number.'}</p></div>
         <button type="button" onClick={()=>setShowAdd(false)} aria-label={language==='zh'?'关闭':'Close'} className="shrink-0 rounded-lg border border-[#e5dbd1] bg-white p-2 text-[#766456] hover:bg-[#f5eee7]"><X className="size-5"/></button>
        </div>
-       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6">
+       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6" style={{scrollbarColor:'#c7a287 #f8eee6',scrollbarWidth:'thin'}}>
         <label className="block text-xs font-semibold">{tr('Customer name')}<input name="customer" required className="mt-1.5 h-10 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 text-sm outline-none focus:border-[#bd8b6d]" placeholder="e.g. Sarah Lim"/></label>
         <fieldset className="min-w-0">
          <legend className="mb-2 text-xs font-semibold">{tr('Biscuit types and quantities')} <span className="font-normal text-[#a08e80]">({language==='zh'?'选择饼干并设置罐数':'select biscuits and set can quantities'})</span></legend>
          <div className="space-y-2">
-          {recipes.map(recipe=><label key={recipe.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-xs sm:flex-nowrap">
-           <input name="item" value={recipe.name} type="checkbox" className="size-4 shrink-0 accent-[#8e5e42]"/>
+          {recipes.map(recipe=><label key={recipe.id} className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-[#dbc6b5] bg-[#fcf5ed] px-3 py-2 text-xs sm:flex-nowrap">
+           <input name="item" value={recipe.name} type="checkbox" className="peer sr-only"/><span className="flex size-5 shrink-0 items-center justify-center rounded border-2 border-[#bf9b81] bg-[#f7e8db] text-[#f7e8db] peer-checked:border-[#8e5e42] peer-checked:bg-[#8e5e42] peer-checked:text-white peer-focus-visible:ring-2 peer-focus-visible:ring-[#8e5e42]"><Check className="size-3.5"/></span>
            <span className="min-w-[120px] flex-1 break-words">{recipe.name}</span>
            <input name={`quantity-${recipe.name}`} type="number" min="1" step="1" defaultValue="1" aria-label={`${recipe.name} cans`} className="h-9 w-20 shrink-0 rounded-md border border-[#e5dbd1] px-2 text-right text-xs outline-none focus:border-[#bd8b6d]"/>
            <span className="shrink-0 text-[#a08e80]">{language==='zh'?'罐':'cans'}</span>
