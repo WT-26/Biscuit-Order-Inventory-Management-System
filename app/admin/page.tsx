@@ -352,7 +352,7 @@ function BiscuitFlowPage() {
         {mismatchedUnits.length>0&&<div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900"><AlertTriangle className="mr-2 inline size-4"/><b>{language==='zh'?'配方与库存单位不一致，相关原材料需求无法计算：':'Recipe and inventory units do not match; ingredient requirements are incomplete:'}</b><ul className="ml-6 mt-2 list-disc">{mismatchedUnits.map(r=><li key={r.ingredient.id}>{r.unitMismatch}</li>)}</ul><button onClick={()=>setActive('Biscuit Recipes')} className="mt-2 font-semibold underline">{language==='zh'?'打开饼干配方并修改单位和数量':'Open Biscuit Recipes to correct units and quantities'}</button></div>}
         {active === 'Dashboard' && (shortages.length > 0 || urgentOrders.length > 0) && <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4" / >{language==='zh'?`${shortages.length} 种原材料缺货 · ${urgentOrders.length} 笔订单即将到期或已逾期。`:`${shortages.length} ingredient shortages · ${urgentOrders.length} orders due soon or overdue.`} <button className="ml-2 font-semibold underline" onClick={() => setActive('Ingredient Calculator')} >{language==='zh'?'查看原材料需求':'Review requirements'}</button></div>}
         {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} setActive={setActive} />}
-        {active === 'Customer Orders' && <OrdersPage orders={orders} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onConfirm={confirmOrder} confirmingOrder={confirmingOrder} numberingReady={numberingReady} onAdd={() => setShowAdd(true)} />}
+        {active === 'Customer Orders' && <OrdersPage orders={orders} recipes={recipes} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onConfirm={confirmOrder} confirmingOrder={confirmingOrder} numberingReady={numberingReady} onAdd={() => setShowAdd(true)} />}
         {active === 'Biscuit Recipes' && <RecipesPage recipes={recipes} setRecipes={setRecipes} stock={stock} />}
         {active === 'Ingredient Inventory' && <InventoryPage stock={stock} setStock={setStock} onDelete={deleteIngredient} />}
         {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onShopping={() => setActive('Shopping List')} />}
@@ -414,8 +414,8 @@ function Dashboard({counts,orders,stock,insights,orderLabels,setActive}:{
  </>
 }
 
-function OrdersPage({orders,orderLabels,contacts,setOrders,onConfirm,confirmingOrder,numberingReady,onAdd}:{
- orders:Order[];orderLabels:Record<string,string>;contacts:Record<string,GuestContact>;
+function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,confirmingOrder,numberingReady,onAdd}:{
+ orders:Order[];recipes:Recipe[];orderLabels:Record<string,string>;contacts:Record<string,GuestContact>;
  setOrders:React.Dispatch<React.SetStateAction<Order[]>>;
  onConfirm:(id:string)=>Promise<void>;confirmingOrder:string|null;numberingReady:boolean;onAdd:()=>void
 }){
