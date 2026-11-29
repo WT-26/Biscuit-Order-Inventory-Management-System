@@ -3,7 +3,7 @@
 import {useEffect,useMemo,useState} from 'react'
 import {displayOrderLabel} from '@/lib/order-labels'
 import {bilingualIngredient,formatAlertQuantity,getPiecesPerCan} from '@/lib/biscuit-data'
-import {ingredientWindow,deliveryDay,type PurchaseWindowMode,type ProductionInsights,type PlannedIngredient} from '@/lib/production-insights'
+import {ingredientWindow,deliveryDay,overdueOrders,type PurchaseWindowMode,type ProductionInsights,type PlannedIngredient} from '@/lib/production-insights'
 
 type Lang='en'|'zh'
 // High-contrast colours, instead of similar shades of brown.
@@ -78,8 +78,8 @@ export function ProductionDashboardPanel({data,language,onPlan,orderLabels}:{
  </section>
 }
 
-export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
- data:ProductionInsights;language:Lang;compact?:boolean;orderLabels:Record<string,string>;
+export function OrderPurchasePlanner({data,language,onReceive,orderLabels,onReviewOverdue}:{
+ data:ProductionInsights;language:Lang;compact?:boolean;orderLabels:Record<string,string>;onReviewOverdue?:()=>void;
  onReceive?:(id:string,quantity:number,unit:PlannedIngredient['ingredient']['unit'])=>void
 }){
  const [mode,setMode]=useState<PurchaseWindowMode>('week')
@@ -87,6 +87,7 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
  // Refresh the local-calendar window after midnight if this page remains open.
  useEffect(()=>{setToday(new Date());const timer=window.setInterval(()=>setToday(new Date()),60_000);return()=>window.clearInterval(timer)},[])
  const {orders,ingredients}=useMemo(()=>ingredientWindow(data,mode,today??new Date()),[data,mode,today])
+ const overdueCount=useMemo(()=>overdueOrders(data.orders,today??new Date()).length,[data,today])
  const groups=useMemo(()=>{
   const result:Array<{day:string;dateValue:number|null;orders:typeof orders}>=[]
   for(const order of orders){
@@ -113,10 +114,16 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
   <div className="flex flex-wrap items-start justify-between gap-4">
    <div>
     <h2 className="font-serif text-xl font-bold">{language==='zh'?'按订单采购原材料':'Ingredient shopping by order'}</h2>
-    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#74675c]">{language==='zh'?'默认显示未来7天内所有待交货订单（含逾期未完成），同一天的订单全部列出，并汇总缺货原材料。':'All outstanding orders due within 7 days (plus overdue orders) are included by default. Every order sharing a delivery date contributes to ingredient shortages.'}</p>
+    <p className="mt-2 max-w-2xl text-sm leading-relaxed text-[#74675c]">{language==='zh'?'只显示未来7日内待交货的订单，过期订单另行提醒；同一天的所有订单会合并计算原材料。':'All uncompleted orders due within the next 7 days are included. Overdue orders are reviewed separately; every order sharing a due date contributes to shopping needs.'}</p>
    </div>
-   <div className="flex flex-wrap rounded-lg border border-[#e7dace] p-1">
-    {([['next',language==='zh'?'最近交货日':'Next delivery day'],['week',language==='zh'?'未来7天':'Next 7 days'],['all',language==='zh'?'全部订单':'All orders']] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMode(key)} aria-pressed={mode===key} className={`rounded-md px-3 py-2 text-sm font-semibold ${mode===key?'bg-[#8e5e42] text-white':'text-[#866f5e] hover:bg-[#f5eee7]'}`}>{label}</button>)}
+   <div className="flex flex-wrap items-center gap-2">
+    {onReviewOverdue&&<button type="button" onClick={onReviewOverdue} aria-label={language==='zh'?'检查过期订单':'Review overdue orders'} className="relative flex items-center gap-2 rounded-lg border border-[#dfcab9] bg-[#fffaf5] px-3 py-2 text-sm font-semibold text-[#8e5e42] hover:bg-[#f8eee6]">
+      <span aria-hidden="true">⚠</span><span>{language==='zh'?'过期订单':'Overdue'}</span>
+      {overdueCount>0&&<span className="flex min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">{overdueCount}</span>}
+     </button>}
+    <div className="flex flex-wrap rounded-lg border border-[#e7dace] p-1">
+    {([['week',language==='zh'?'未来7日内':'Next 7 days'],['all',language==='zh'?'全部订单':'All orders']] as const).map(([key,label])=><button key={key} type="button" onClick={()=>setMode(key)} aria-pressed={mode===key} className={`rounded-md px-3 py-2 text-sm font-semibold ${mode===key?'bg-[#8e5e42] text-white':'text-[#866f5e] hover:bg-[#f5eee7]'}`}>{label}</button>)}
+    </div>
    </div>
   </div>
   <h3 className="mt-6 text-base font-bold">{language==='zh'?'需要交货的订单':'Orders requiring preparation'} <span className="ml-1 text-sm font-normal text-[#827365]">({orders.length} {language==='zh'?'笔，':'orders, '}{groups.length} {language==='zh'?'个交货日':'delivery days'})</span></h3>
@@ -142,7 +149,7 @@ export function OrderPurchasePlanner({data,language,onReceive,orderLabels}:{
    </div>)}
     </div>
    </section>)}
-   {orders.length===0&&<p className="text-sm text-[#81766d]">{language==='zh'?(mode==='week'?'未来7天内没有待交货订单或逾期订单。':'没有符合条件的订单。'):(mode==='week'?'No outstanding orders due within the next 7 days or overdue.':'No orders in the selected window.')}</p>}
+   {orders.length===0&&<p className="text-sm text-[#81766d]">{language==='zh'?(mode==='week'?'未来7天内没有待交货订单。':'没有符合条件的订单。'):(mode==='week'?'No outstanding orders due within the next 7 days.':'No orders in the selected window.')}</p>}
   </div>
   <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
    <div><h3 className="text-lg font-bold">{language==='zh'?'需要补货的原材料':'Ingredients to buy'}</h3>
