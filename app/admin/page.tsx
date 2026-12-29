@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 
 type Status = 'Draft' | 'Pending' | 'In Progress' | 'Completed' | 'Cancelled'
-type Order = { id: string; createdAt?:string; orderNumber?:number|null; confirmedAt?:string|null; customer: string; items: string; qty: string; date: string; status: Status; method: string; shortage?: boolean; orderItems?: OrderItem[] }
+type Order = { id: string; createdAt?:string; orderNumber?:number|null; confirmedAt?:string|null; customer: string; items: string; qty: string; date: string; status: Status; method: string; shortage?: boolean; orderItems?: OrderItem[]; totalPrice?:number|null }
 
 type BakingAllocation = {orderId:string;recipeId:string;cans:number}
 type BakingEvent = {id:string;recipeId:string;cans:number;bakedAt:string;note:string}
@@ -145,8 +145,8 @@ function BiscuitFlowPage() {
       if(shopping.error)setCloudError('Shopping list setup needed: run 20261026_cans_shopping.sql in Supabase SQL Editor. '+shopping.error.message)
       if(!live)return
       if(error){setCloudError(error.message);return}
-      const loadedOrders:Order[]=(o.data??[]).map(x=>({id:x.id,createdAt:x.created_at??undefined,orderNumber:x.order_number==null?null:Number(x.order_number),confirmedAt:x.confirmed_at??null,customer:x.customer,items:x.items,qty:x.qty,date:x.date,status:x.status as Status,method:x.method,shortage:x.shortage,orderItems:x.order_items??[]}))
-      const loadedRecipes:Recipe[]=(r.data??[]).map(x=>({id:x.id,name:x.name,yieldPieces:Number(x.yield_pieces),published:x.is_published===true,pricePerCan:Number(x.price_per_can??0),cansPerBatch:Number(x.cans_per_batch??1),ingredients:x.ingredients??[]}))
+      const loadedOrders:Order[]=(o.data??[]).map(x=>({id:x.id,createdAt:x.created_at??undefined,orderNumber:x.order_number==null?null:Number(x.order_number),confirmedAt:x.confirmed_at??null,customer:x.customer,items:x.items,qty:x.qty,date:x.date,status:x.status as Status,method:x.method,shortage:x.shortage,orderItems:x.order_items??[],totalPrice:x.total_price==null?null:Number(x.total_price)}))
+      const loadedRecipes:Recipe[]=(r.data??[]).map(x=>({id:x.id,name:x.name,yieldPieces:Number(x.yield_pieces),published:x.is_published===true,pricePerCan:Number(x.price_per_can??0),imageUrl:x.image_url??'',cansPerBatch:Number(x.cans_per_batch??1),ingredients:x.ingredients??[]}))
       const loadedStock:StockItem[]=(i.data??[]).map(x=>({id:x.id,name:x.name,quantity:Number(x.quantity),minimum:Number(x.minimum),unit:x.unit as Unit}))
       const loadedShopping:ShoppingItem[]=(shopping.data??[]).map(x=>({id:x.id,ingredientId:x.ingredient_id,quantity:Number(x.requested_quantity),unit:x.unit as Unit}))
       previous.current={
@@ -193,7 +193,7 @@ function BiscuitFlowPage() {
     if(!hydrated||!client||!user)return
     const changed=recipes.filter(x=>previous.current.recipes.get(x.id)!==JSON.stringify(x))
     if(!changed.length)return
-    const rows=changed.map(x=>({owner_id:user.id,id:x.id,name:x.name,yield_pieces:x.yieldPieces,is_published:x.published??false,price_per_can:x.pricePerCan??0,cans_per_batch:x.cansPerBatch??1,ingredients:x.ingredients}))
+    const rows=changed.map(x=>({owner_id:user.id,id:x.id,name:x.name,yield_pieces:x.yieldPieces,is_published:x.published??false,price_per_can:x.pricePerCan??0,cans_per_batch:x.cansPerBatch??1,ingredients:x.ingredients,image_url:x.imageUrl??null}))
     client.from('biscuit_recipes').upsert(rows,{onConflict:'owner_id,id'}).then(({error})=>{
       if(error)setCloudError('Recipe save failed: '+error.message)
       else changed.forEach(x=>previous.current.recipes.set(x.id,JSON.stringify(x)))
@@ -269,6 +269,18 @@ function BiscuitFlowPage() {
       setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),bakedAt:x.baked_at,note:x.note??''})))
       return true
     }finally{setBakeDeletingId(null)}
+  }
+  async function uploadRecipePhoto(recipe:Recipe,file:File):Promise<string>{
+    if(!client||!user||!isAdmin)throw new Error('Admin session required')
+    if(!['image/webp','image/jpeg','image/png'].includes(file.type))throw new Error('Choose a WebP, JPEG or PNG photo.')
+    if(file.size>2*1024*1024)throw new Error('Photo must be smaller than 2 MB.')
+    const extension=file.type==='image/png'?'png':file.type==='image/jpeg'?'jpg':'webp'
+    const path=user.id+'/'+recipe.id+'/'+crypto.randomUUID()+'.'+extension
+    const {error}=await client.storage.from('biscuit-photos').upload(path,file,{cacheControl:'3600',upsert:false,contentType:file.type})
+    if(error)throw new Error(error.message+' (Apply the public photos migration in Supabase first.)')
+    const {data}=client.storage.from('biscuit-photos').getPublicUrl(path)
+    if(!data.publicUrl)throw new Error('Photo upload succeeded but public URL is unavailable')
+    return data.publicUrl
   }
   async function receiveIngredient(id:string,quantity:number,unit:Unit,shoppingId?:string){
     if(!client||!user||!isAdmin)throw new Error('Admin session required')
@@ -423,9 +435,9 @@ function BiscuitFlowPage() {
         <div className="relative mb-5 md:hidden"><label className="mb-1 block text-xs font-semibold text-[#8e5e42]">{language==='zh'?'搜索订单、配方及原材料':'Search orders, recipes and ingredients'}</label><div className="relative"><Search className="absolute left-3 top-3 size-4 text-[#b3a69b]"/><input value={search} onChange={e=>setSearch(e.target.value)} aria-label={tr("Search orders, recipes...")} placeholder={tr("Search orders, recipes...")} className="h-10 w-full rounded-lg border border-[#e9e1d9] bg-white pl-9 pr-9 text-sm outline-none"/>{search&&<button aria-label="Clear search" onClick={()=>setSearch('')} className="absolute right-3 top-3"><X className="size-4"/></button>}</div>{searchTerm&&<div className="absolute inset-x-0 top-full z-30 mt-1 max-h-72 overflow-y-auto rounded-lg border bg-white p-2 shadow-lg">{searchResults.length?searchResults.map(result=><button key={result.key} onClick={()=>{setActive(result.page);setSearch('')}} className="block w-full rounded-lg px-3 py-2 text-left hover:bg-[#f7f0e9]"><span className="text-xs font-semibold">{result.title}</span><div className="truncate text-xs text-[#978a7f]">{result.detail}</div></button>):<p className="p-3 text-xs text-gray-500">{language==='zh'?'没有找到匹配结果':'No matching results'}</p>}</div>}</div>{cloudError&&<div role="alert" className="mb-4 rounded-lg border border-red-300 bg-red-50 p-3 text-sm text-red-800">{cloudError}</div>}
         {mismatchedUnits.length>0&&<div role="alert" className="mb-4 rounded-xl border border-red-300 bg-red-50 p-4 text-sm text-red-900"><AlertTriangle className="mr-2 inline size-4"/><b>{language==='zh'?'配方与库存单位不一致，相关原材料需求无法计算：':'Recipe and inventory units do not match; ingredient requirements are incomplete:'}</b><ul className="ml-6 mt-2 list-disc">{mismatchedUnits.map(r=><li key={r.ingredient.id}>{r.unitMismatch}</li>)}</ul><button onClick={()=>setActive('Biscuit Recipes')} className="mt-2 font-semibold underline">{language==='zh'?'打开饼干配方并修改单位和数量':'Open Biscuit Recipes to correct units and quantities'}</button></div>}
         {active === 'Dashboard' && (shortages.length > 0 || urgentOrders.length > 0) && <div className="mb-5 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4" / >{language==='zh'?`${shortages.length} 种原材料缺货 · ${urgentOrders.length} 笔订单即将到期。`:`${shortages.length} ingredient shortages · ${urgentOrders.length} orders due soon.`} <button className="ml-2 font-semibold underline" onClick={() => setActive('Ingredient Calculator')} >{language==='zh'?'查看原材料需求':'Review requirements'}</button></div>}
-        {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} stock={stock} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} setActive={setActive} />}
+        {active === 'Dashboard' && <Dashboard counts={counts} orders={orders} recipes={recipes} stock={stock} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} setActive={setActive} />}
         {active === 'Customer Orders' && <OrdersPage orders={orders} recipes={recipes} orderLabels={orderLabels} contacts={guestContacts} setOrders={setOrders} onConfirm={confirmOrder} confirmingOrder={confirmingOrder} numberingReady={numberingReady} onAdd={() => setShowAdd(true)} />}
-        {active === 'Biscuit Recipes' && <RecipesPage recipes={recipes} setRecipes={setRecipes} stock={stock} />}
+        {active === 'Biscuit Recipes' && <RecipesPage recipes={recipes} setRecipes={setRecipes} stock={stock} onUploadPhoto={uploadRecipePhoto} />}
         {active === 'Ingredient Inventory' && <InventoryPage stock={stock} setStock={setStock} onDelete={deleteIngredient} />}
         {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} onShopping={() => setActive('Shopping List')} />}
         {active === 'Shopping List' && <ShoppingPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} stock={stock} onReceive={receiveIngredient} shoppingItems={shoppingItems} setShoppingItems={setShoppingItems} />}
@@ -493,8 +505,8 @@ function BiscuitFlowPage() {
 }
 
 function PageHeading({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: React.ReactNode }) { const {tr}=useLanguage(); return <div className="mb-7 flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><div className="mb-2 text-[10px] font-bold uppercase tracking-[.2em] text-[#b08368]">{tr(eyebrow)}</div><h1 className="font-serif text-3xl font-bold tracking-tight text-[#352a24]">{tr(title)}</h1><p className="mt-1.5 text-sm text-[#978a7f]">{tr(description)}</p></div>{action}</div> }
-function Dashboard({counts,orders,stock,insights,orderLabels,onReviewOverdue,setActive}:{
- counts:Record<string,number>;orders:Order[];stock:StockItem[];insights:ProductionInsights;orderLabels:Record<string,string>;onReviewOverdue:()=>void;setActive:(v:string)=>void
+function Dashboard({counts,orders,recipes,stock,insights,orderLabels,onReviewOverdue,setActive}:{
+ counts:Record<string,number>;orders:Order[];recipes:Recipe[];stock:StockItem[];insights:ProductionInsights;orderLabels:Record<string,string>;onReviewOverdue:()=>void;setActive:(v:string)=>void
 }){
  const {tr,language}=useLanguage()
  const utcDate=useUtcDate(language)
@@ -502,6 +514,22 @@ function Dashboard({counts,orders,stock,insights,orderLabels,onReviewOverdue,set
  const healthy=stock.filter(s=>s.quantity>s.minimum).length
  const low=stock.filter(s=>s.quantity<=s.minimum)
  const pct=stock.length?Math.round(healthy/stock.length*100):100
+ // Guest orders have stored price snapshots. Manual/legacy orders without
+ // a snapshot use current recipe prices as an estimate, not a payment record.
+ const orderValue=(order:Order)=>{
+  if(order.totalPrice!=null&&Number.isFinite(order.totalPrice))return order.totalPrice
+  return (order.orderItems??[]).reduce((sum,item)=>{
+   const recipe=recipes.find(r=>r.id===item.recipeId)
+   if(!recipe)return sum
+   const cans=item.cans!==undefined?Number(item.cans):Number(item.pieces??0)/getPiecesPerCan(recipe)
+   return sum+(Number.isFinite(cans)?cans*(recipe.pricePerCan??0):0)
+  },0)
+ }
+ const confirmed=orders.filter(o=>o.status==='Pending'||o.status==='In Progress'||o.status==='Completed')
+ const completed=orders.filter(o=>o.status==='Completed')
+ const money=(value:number)=>'RM '+value.toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})
+ const completedValue=completed.reduce((sum,o)=>sum+orderValue(o),0)
+ const confirmedValue=confirmed.reduce((sum,o)=>sum+orderValue(o),0)
  return <>
   <PageHeading eyebrow={utcDate} title={language==='zh'?'烘焙工作台':'Bakery workspace'} description={language==='zh'?'订单、生产进度和下一批原材料，一目了然。':'Orders, baking progress and what to prepare next—at a glance.'}
    action={<div className="flex flex-wrap items-center gap-2">
@@ -542,6 +570,16 @@ function Dashboard({counts,orders,stock,insights,orderLabels,onReviewOverdue,set
     <button onClick={()=>setActive('Ingredient Inventory')} className="mt-4 text-xs font-semibold text-[#8e5e42] underline">{language==='zh'?'查看库存':'Manage inventory'}</button>
    </section>
   </div>
+  <section className="mt-5 rounded-2xl border border-[#ebe3da] bg-[#fffdf9] px-4 py-3 sm:px-5">
+   <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
+    <div><div className="text-xs font-semibold text-[#867365]">{language==='zh'?'已完成订单金额':'Completed order value'}</div>
+     <div className="mt-1 text-xl font-bold tabular-nums text-[#74513b]">{money(completedValue)}</div></div>
+    <div className="h-9 w-px bg-[#e9dfd5] hidden sm:block"/>
+    <div><div className="text-xs font-semibold text-[#867365]">{language==='zh'?'全部已确认订单金额':'All confirmed order value'}</div>
+     <div className="mt-1 text-xl font-bold tabular-nums text-[#74513b]">{money(confirmedValue)}</div></div>
+   </div>
+   <p className="mt-2 text-xs text-[#96877a]">{language==='zh'?'不包括草稿及已取消订单；旧订单和手动订单按目前售价估算。此为订单金额，并不代表已收款。':'Excludes drafts and cancelled orders. Manual/older orders without saved prices are estimated using current recipe prices. Order value is not verified cash received.'}</p>
+  </section>
  </>
 }
 
@@ -668,7 +706,7 @@ function RecipeNumberInput({value,onValueChange,min,step,required,placeholder,cl
   />
 }
 
-function RecipesPage({ recipes, setRecipes, stock }: { recipes: Recipe[]; setRecipes: React.Dispatch<React.SetStateAction<Recipe[]>>; stock: StockItem[] }) { const {tr}=useLanguage();
+function RecipesPage({ recipes, setRecipes, stock, onUploadPhoto }: { recipes: Recipe[]; setRecipes: React.Dispatch<React.SetStateAction<Recipe[]>>; stock: StockItem[]; onUploadPhoto:(recipe:Recipe,file:File)=>Promise<string> }) { const {tr}=useLanguage();
   const [editing, setEditing] = useState<Recipe | null>(null)
   const [open, setOpen] = useState(false)
   const [name, setName] = useState('')
@@ -676,9 +714,12 @@ function RecipesPage({ recipes, setRecipes, stock }: { recipes: Recipe[]; setRec
   const [cansPerBatch,setCansPerBatch]=useState(1)
   const [published,setPublished]=useState(false)
   const [pricePerCan,setPricePerCan]=useState(0)
+  const [imageUrl,setImageUrl]=useState('')
+  const [uploading,setUploading]=useState(false)
+  const [imageError,setImageError]=useState('')
   const [parts, setParts] = useState<Recipe['ingredients']>([])
   function openEditor(recipe?: Recipe) {
-    setEditing(recipe ?? null); setName(recipe?.name ?? ''); setYieldPieces(recipe?.yieldPieces ?? 100);setCansPerBatch(recipe?.cansPerBatch ?? 1);setPublished(recipe?.published??false);setPricePerCan(recipe?.pricePerCan??0)
+    setEditing(recipe ?? null); setName(recipe?.name ?? ''); setYieldPieces(recipe?.yieldPieces ?? 100);setCansPerBatch(recipe?.cansPerBatch ?? 1);setPublished(recipe?.published??false);setPricePerCan(recipe?.pricePerCan??0);setImageUrl(recipe?.imageUrl??'');setImageError('')
     setParts(recipe?.ingredients.map(i => ({...i})) ?? []); setOpen(true)
   }
   function save(e: React.FormEvent) {
@@ -689,13 +730,28 @@ function RecipesPage({ recipes, setRecipes, stock }: { recipes: Recipe[]; setRec
     const mismatchedIngredient=parts.find(p=>{const st=stock.find(i=>i.id===p.ingredientId);if(!st)return true;const group=(u:Unit)=>u==='g'||u==='kg'?'mass':u==='ml'||u==='L'?'volume':'count';return group(p.unit)!==group(st.unit)})
     if(mismatchedIngredient){const st=stock.find(i=>i.id===mismatchedIngredient.ingredientId);alert(st?`Ingredient unit mismatch: ${st.name} is ${st.unit} in Inventory but ${mismatchedIngredient.unit} in this recipe. Update both the recipe unit and the quantity before saving.`:'A selected ingredient is missing from Inventory.');return}
     if(!Number.isFinite(pricePerCan)||pricePerCan<0||Math.round(pricePerCan*100)!==pricePerCan*100||(published&&pricePerCan<=0)){alert('Enter a valid price per can in RM (2 decimal places). Published biscuits must have a price greater than RM 0.');return}
-    const record: Recipe = { id: editing?.id ?? crypto.randomUUID(), name: name.trim(), yieldPieces, cansPerBatch, published, pricePerCan, ingredients: parts }
+    const record: Recipe = { id: editing?.id ?? crypto.randomUUID(), name: name.trim(), yieldPieces, cansPerBatch, published, pricePerCan, imageUrl, ingredients: parts }
     setRecipes(old => editing ? old.map(r => r.id === editing.id ? record : r) : [...old, record])
     setOpen(false)
   }
   return <><PageHeading eyebrow="Workspace / Recipes" title="Biscuit recipes" description="Saved recipes are used in live order ingredient calculations." action={<button onClick={() => openEditor()} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white"><Plus className="mr-2 inline size-4"/>{tr("New recipe")}</button>} />
-    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{recipes.map(recipe => <div key={recipe.id} className="rounded-2xl border border-[#ebe3da] bg-white p-5"><Cookie className="mb-3 size-8 text-[#a87556]"/><h3 className="font-serif text-lg font-bold">{recipe.name}</h3><p className="mt-2 text-xs text-[#9b8b7f]"><p className="mt-1 text-sm font-semibold text-[#8e5e42]">RM {(recipe.pricePerCan??0).toFixed(2)} / can</p>{recipe.published?<span className="text-green-700">Publicly listed · </span>:<span className="text-gray-500">Private · </span>}Yields {recipe.yieldPieces} pieces / {recipe.cansPerBatch??1} cans · {getPiecesPerCan(recipe)} pieces/can · {recipe.ingredients.length} ingredients</p><div className="mt-3 space-y-1 text-xs">{recipe.ingredients.map(i => <p key={i.ingredientId}>{bilingualIngredient(stock.find(s => s.id === i.ingredientId)?.name ?? 'Unknown ingredient')}: {i.quantity} {i.unit}</p>)}</div><button onClick={() => openEditor(recipe)} className="mt-4 rounded-lg border px-3 py-2 text-xs font-semibold">{tr("Edit recipe")}</button></div>)}</div>
-    {open && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3"><form onSubmit={save} className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6"><div className="flex items-center justify-between"><h2 className="font-serif text-xl font-bold">{editing ? 'Edit recipe' : 'New recipe'}</h2><button type="button" onClick={() => setOpen(false)}><X/></button></div><label className="mt-5 block text-sm">Biscuit name<input required value={name} onChange={e => setName(e.target.value)} className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/></label><label className="mt-3 block text-sm">Pieces per batch<RecipeNumberInput required min={1} step="1" value={yieldPieces} onValueChange={setYieldPieces} className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/></label><label className="mt-3 block text-sm">Cans per batch<RecipeNumberInput required min={0.01} step="0.01" value={cansPerBatch} onValueChange={setCansPerBatch} className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/></label><p className="mt-2 text-xs text-[#8b705a]">Example: if one batch makes 2.5 cans, two batches make 5 cans. Ingredients entered below are for one batch.</p><label className="mt-3 block text-sm font-medium">Selling price per can (RM)<RecipeNumberInput required min={0} step="0.01" value={pricePerCan} onValueChange={setPricePerCan} placeholder="e.g. 28.00" className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm" /></label><label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={published} onChange={e=>setPublished(e.target.checked)}/>List this biscuit on the public customer ordering page</label><h3 className="mt-5 font-semibold">Ingredients per batch</h3><div className="mt-3 space-y-3">{parts.map((part,i) => <div key={i} className="flex flex-wrap gap-2"><select aria-label="Ingredient" value={part.ingredientId} onChange={e => {const found=stock.find(s => s.id === e.target.value);setParts(old=>old.map((p,j)=>j===i?{...p,ingredientId:e.target.value,unit:found?.unit??'g'}:p))}} className="rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"><option value="">{tr("Select ingredient")}</option>{stock.map(item=><option key={item.id} value={item.id}>{bilingualIngredient(item.name)}</option>)}</select><RecipeNumberInput ariaLabel="Quantity" min={0.001} step="any" value={part.quantity} onValueChange={quantity=>setParts(old=>old.map((p,j)=>j===i?{...p,quantity}:p))} className="w-24 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/><select aria-label="Unit" value={part.unit} onChange={e=>setParts(old=>old.map((p,j)=>j===i?{...p,unit:e.target.value as Unit}:p))} className="rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm">{(['g','kg','ml','L','pcs'] as Unit[]).map(u=><option key={u}>{u}</option>)}</select><button type="button" aria-label="Remove ingredient" onClick={()=>setParts(old=>old.filter((_,j)=>j!==i))}><X className="size-4"/></button></div>)}</div><button type="button" onClick={()=>setParts(old=>[...old,{ingredientId:'',quantity:1,unit:'g'}])} className="mt-4 rounded-lg border px-3 py-2 text-xs">+ Add ingredient</button><p className="mt-3 text-xs text-[#9b8b7f]">{tr("Add ingredients in Inventory first. Units must be compatible with their inventory units.")}</p><button type="submit" className="mt-5 block w-full rounded-lg bg-[#8e5e42] py-3 font-semibold text-white">{tr("Save recipe")}</button></form></div>}
+    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{recipes.map(recipe => <div key={recipe.id} className="rounded-2xl border border-[#ebe3da] bg-white p-5">{recipe.imageUrl?<img src={recipe.imageUrl} alt={recipe.name+' jar'} className="mb-3 h-32 w-full rounded-xl bg-[#faf4ee] object-contain" loading="lazy"/>:<div className="mb-3 flex h-32 items-center justify-center rounded-xl bg-[#f8f1e8]"><Cookie className="size-8 text-[#a87556]"/></div>}<h3 className="font-serif text-lg font-bold">{recipe.name}</h3><p className="mt-2 text-xs text-[#9b8b7f]"><p className="mt-1 text-sm font-semibold text-[#8e5e42]">RM {(recipe.pricePerCan??0).toFixed(2)} / can</p>{recipe.published?<span className="text-green-700">Publicly listed · </span>:<span className="text-gray-500">Private · </span>}Yields {recipe.yieldPieces} pieces / {recipe.cansPerBatch??1} cans · {getPiecesPerCan(recipe)} pieces/can · {recipe.ingredients.length} ingredients</p><div className="mt-3 space-y-1 text-xs">{recipe.ingredients.map(i => <p key={i.ingredientId}>{bilingualIngredient(stock.find(s => s.id === i.ingredientId)?.name ?? 'Unknown ingredient')}: {i.quantity} {i.unit}</p>)}</div><button onClick={() => openEditor(recipe)} className="mt-4 rounded-lg border px-3 py-2 text-xs font-semibold">{tr("Edit recipe")}</button></div>)}</div>
+    {open && <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-3"><form onSubmit={save} className="max-h-[90vh] w-full max-w-xl overflow-y-auto rounded-2xl bg-white p-6"><div className="flex items-center justify-between"><h2 className="font-serif text-xl font-bold">{editing ? 'Edit recipe' : 'New recipe'}</h2><button type="button" onClick={() => setOpen(false)}><X/></button></div><label className="mt-5 block text-sm">Biscuit name<input required value={name} onChange={e => setName(e.target.value)} className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/></label><label className="mt-3 block text-sm">Pieces per batch<RecipeNumberInput required min={1} step="1" value={yieldPieces} onValueChange={setYieldPieces} className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/></label><label className="mt-3 block text-sm">Cans per batch<RecipeNumberInput required min={0.01} step="0.01" value={cansPerBatch} onValueChange={setCansPerBatch} className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/></label><p className="mt-2 text-xs text-[#8b705a]">Example: if one batch makes 2.5 cans, two batches make 5 cans. Ingredients entered below are for one batch.</p><label className="mt-3 block text-sm font-medium">Selling price per can (RM)<RecipeNumberInput required min={0} step="0.01" value={pricePerCan} onValueChange={setPricePerCan} placeholder="e.g. 28.00" className="mt-1 w-full rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm" /></label><div className="mt-4 rounded-xl border border-[#e6d9cc] bg-[#fcf8f2] p-3">
+  <p className="text-sm font-semibold">Biscuit jar photo / 饼干罐照片</p>
+  <p className="mt-1 text-xs text-[#866f5e]">Upload the cropped jar photo (WebP, JPG or PNG, max 2 MB). The customer site will show this same image.</p>
+  {imageUrl&&<img src={imageUrl} alt="Recipe photo preview" className="mt-3 h-36 w-36 rounded-lg border border-[#e4d3c1] bg-white object-contain"/>}
+  {editing?<label className="mt-3 block text-xs font-semibold">Choose jar photo
+    <input type="file" accept="image/webp,image/jpeg,image/png" disabled={uploading} onChange={async e=>{
+     const file=e.target.files?.[0];if(!file||!editing)return
+     setImageError('');setUploading(true)
+     try{const url=await onUploadPhoto(editing,file);setImageUrl(url)}catch(err){setImageError(err instanceof Error?err.message:'Upload failed')}finally{setUploading(false);e.target.value=''}
+    }} className="mt-2 block w-full rounded-lg border border-[#e5dbd1] bg-white p-2 text-xs disabled:opacity-50"/>
+   </label>:<p className="mt-2 text-xs text-[#a06644]">Save this new recipe first, then open Edit recipe to upload its photo.</p>}
+  {uploading&&<p role="status" className="mt-2 text-xs text-[#8e5e42]">Uploading photo…</p>}
+  {imageError&&<p role="alert" className="mt-2 text-xs text-red-700">{imageError}</p>}
+  {imageUrl&&<button type="button" onClick={()=>setImageUrl('')} className="mt-2 block text-xs font-semibold text-red-700 underline">Remove photo from recipe</button>}
+ </div>
+ <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" checked={published} onChange={e=>setPublished(e.target.checked)}/>List this biscuit on the public customer ordering page</label><h3 className="mt-5 font-semibold">Ingredients per batch</h3><div className="mt-3 space-y-3">{parts.map((part,i) => <div key={i} className="flex flex-wrap gap-2"><select aria-label="Ingredient" value={part.ingredientId} onChange={e => {const found=stock.find(s => s.id === e.target.value);setParts(old=>old.map((p,j)=>j===i?{...p,ingredientId:e.target.value,unit:found?.unit??'g'}:p))}} className="rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"><option value="">{tr("Select ingredient")}</option>{stock.map(item=><option key={item.id} value={item.id}>{bilingualIngredient(item.name)}</option>)}</select><RecipeNumberInput ariaLabel="Quantity" min={0.001} step="any" value={part.quantity} onValueChange={quantity=>setParts(old=>old.map((p,j)=>j===i?{...p,quantity}:p))} className="w-24 rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm"/><select aria-label="Unit" value={part.unit} onChange={e=>setParts(old=>old.map((p,j)=>j===i?{...p,unit:e.target.value as Unit}:p))} className="rounded-lg border border-[#e5dbd1] bg-white px-3 py-2 text-sm">{(['g','kg','ml','L','pcs'] as Unit[]).map(u=><option key={u}>{u}</option>)}</select><button type="button" aria-label="Remove ingredient" onClick={()=>setParts(old=>old.filter((_,j)=>j!==i))}><X className="size-4"/></button></div>)}</div><button type="button" onClick={()=>setParts(old=>[...old,{ingredientId:'',quantity:1,unit:'g'}])} className="mt-4 rounded-lg border px-3 py-2 text-xs">+ Add ingredient</button><p className="mt-3 text-xs text-[#9b8b7f]">{tr("Add ingredients in Inventory first. Units must be compatible with their inventory units.")}</p><button type="submit" disabled={uploading} className="mt-5 block w-full rounded-lg bg-[#8e5e42] py-3 font-semibold text-white disabled:opacity-50">{tr("Save recipe")}</button></form></div>}
   </>
 }
 
