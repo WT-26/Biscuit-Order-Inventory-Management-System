@@ -259,7 +259,7 @@ function BiscuitFlowPage() {
     const confirmed=window.confirm(language==='zh'
       ?`确定删除 ${recipeName} 的 ${event.cans} 罐烘焙记录吗？此操作无法撤销，且不会自动恢复已扣除的原材料库存。如果这些是测试数据，请手动调整库存。已分配给完成订单的罐数受到保护。`
       :`Delete the baking record for ${event.cans} cans of ${recipeName}? This cannot be undone. Ingredient inventory will NOT be restored automatically. If this is test data, correct inventory separately. Cans allocated to completed orders are protected.`)
-    if(!confirmed)return
+    if(!confirmed)return false
     setBakeDeletingId(event.id)
     try{
       const {error}=await client.rpc('delete_biscuit_baking_event',{p_event_id:event.id})
@@ -267,6 +267,7 @@ function BiscuitFlowPage() {
       const response=await client.from('biscuit_baking_events').select('id,recipe_id,cans,baked_at,note').order('baked_at',{ascending:false})
       if(response.error)throw new Error('Baking record deleted, but list refresh failed: '+response.error.message)
       setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),bakedAt:x.baked_at,note:x.note??''})))
+      return true
     }finally{setBakeDeletingId(null)}
   }
   async function receiveIngredient(id:string,quantity:number,unit:Unit,shoppingId?:string){
@@ -801,7 +802,7 @@ function ShoppingPage({requirements,insights,orderLabels,onReviewOverdue,stock,o
  </>
 }
 
-function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingEvents,onRecord,onDelete,deletingId,saving}:{orders:Order[];recipes:Recipe[];requirements:ReturnType<typeof calculateRequirements>;setActive:(page:string)=>void;bakedTotals:Record<string,number>;bakingEvents:BakingEvent[];onRecord:(recipeId:string,cans:number,note:string)=>Promise<void>;onDelete:(event:BakingEvent)=>Promise<void>;deletingId:string|null;saving:boolean}){
+function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingEvents,onRecord,onDelete,deletingId,saving}:{orders:Order[];recipes:Recipe[];requirements:ReturnType<typeof calculateRequirements>;setActive:(page:string)=>void;bakedTotals:Record<string,number>;bakingEvents:BakingEvent[];onRecord:(recipeId:string,cans:number,note:string)=>Promise<void>;onDelete:(event:BakingEvent)=>Promise<boolean>;deletingId:string|null;saving:boolean}){
  const {language}=useLanguage()
  const [selectedRecipe,setSelectedRecipe]=useState('')
  const [bakedCans,setBakedCans]=useState('')
@@ -810,7 +811,7 @@ function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingE
  const [saveSuccess,setSaveSuccess]=useState('')
  const [deleteError,setDeleteError]=useState('')
  const [deleteSuccess,setDeleteSuccess]=useState('')
- async function removeBaking(event:BakingEvent){setDeleteError('');setDeleteSuccess('');try{await onDelete(event);setDeleteSuccess(language==='zh'?'若已确认删除，记录会从列表移除。':'If confirmed, the baking record has been removed.')}catch(err){setDeleteError(err instanceof Error?err.message:'Unable to delete baking record')}}
+ async function removeBaking(event:BakingEvent){setDeleteError('');setDeleteSuccess('');try{const deleted=await onDelete(event);if(deleted)setDeleteSuccess(language==='zh'?'烘焙记录已删除。':'Baking record deleted.')}catch(err){setDeleteError(err instanceof Error?err.message:'Unable to delete baking record')}}
  async function submitBaking(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setSaveError('');setSaveSuccess('');const n=Number(bakedCans);const batch=recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??1;if(!selectedRecipe||!Number.isFinite(n)||n<=0||n>10000||Math.abs(n/batch-Math.round(n/batch))>1e-8){setSaveError(language==='zh'?'请选择饼干，并按每批 '+batch+' 罐的倍数输入。':'Select a biscuit and enter whole batches (multiples of '+batch+' cans).');return}try{await onRecord(selectedRecipe,n,bakingNote);setSaveSuccess((language==='zh'?'已保存 ':'Saved ')+n+(language==='zh'?' 罐烘焙记录。':' baked can(s).'));setBakedCans('');setBakingNote('')}catch(err){setSaveError(err instanceof Error?err.message:'Unable to save production')}}
  const activeOrders=orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').sort((a,b)=>new Date(a.date).getTime()-new Date(b.date).getTime())
  const plans=planProduction(activeOrders.map(o=>({id:o.id,status:o.status,items:o.orderItems??[]})),recipes)
