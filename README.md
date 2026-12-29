@@ -4,14 +4,24 @@ BiscuitFlow is a bilingual (English / 中文) bakery management application for 
 
 The project uses **Next.js 16**, **React 19**, **Tailwind CSS**, and **Supabase**. The admin and customer websites can be deployed separately on Vercel while sharing the same Supabase project.
 
+## CNY 2027 storefront photos and compact order-value summary
+
+**One-time prerequisite:** Execute `supabase/migrations/20261229_recipe_public_photos.sql` in the **BiscuitFlow Supabase SQL Editor** after backing up the existing project. It adds an optional recipe image URL, updates the public catalog RPC to return `image_url`, and creates an admin-upload-only public-image Storage bucket `biscuit-photos`. The migration does not delete or reset existing orders, recipes, inventory, or production records. Deploying Vercel alone does not run it.
+
+To add photos, open **Biscuit Recipes → Edit recipe → Biscuit jar photo**, choose a cropped WebP/JPEG/PNG file (max 2 MB), wait for the upload to succeed, then click **Save recipe**. For new recipes, save once before adding an image. Photo uploads use the authenticated admin's Supabase Storage folder. The same uploaded jar image is displayed in the customer site's responsive biscuit cards. Missing photos show a biscuit placeholder. Removing a picture from a recipe clears its URL but does not delete stored files.
+
+The customer ordering site has a responsive, photo-first gallery, tap-friendly +/- quantity controls, checkout/contact step and sticky desktop order summary. Existing guest ordering API limits and confirmation process are unchanged.
+
+The dashboard's bottom summary includes **Completed order value** and **All confirmed order value**, excluding Draft and Cancelled orders. For orders with `total_price`, values use the stored price snapshot; for manual/legacy orders lacking a snapshot, values are **estimates** using current recipe prices. This is **order value, not confirmed payments collected or accounting revenue**. The calculation is read-only.
+
 ## Admin features
 
 | Area | Purpose |
 | --- | --- |
-| Dashboard | Summarizes orders, available baked cans, historical cans baked, and remaining production by biscuit |
+| Dashboard | Summarizes production and shows a compact completed/all-confirmed order value summary at the bottom (RM) |
 | Production chart | Displays the recorded cans baked for each biscuit type using contrasting colours and labelled quantities/percentages |
 | Customer Orders | Tracks orders, statuses, delivery dates, and each ordered biscuit with its can quantity displayed on a separate line |
-| Biscuit Recipes | Stores ingredients per batch, pieces and cans per batch, selling price, and public visibility |
+| Biscuit Recipes | Stores ingredients, batch yields, selling prices, public visibility, and jar photo uploads |
 | Ingredient Inventory | Tracks stock quantities and minimum thresholds, supporting g, kg, ml, L, and pcs |
 | Ingredient Calculator | Calculates ingredients needed for upcoming orders using batch-sized production requirements |
 | Shopping List | Shows purchase shortages and supports manually added shopping items and receiving stock |
