@@ -591,12 +591,20 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
     </div>
    </div>
    <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left">
-    <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干':'Biscuits'}</th><th className="pb-3">{language==='zh'?'数量':'Quantity'}</th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
+    <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干及数量':'Biscuits and quantities'}</th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
     <tbody>{visibleOrders.map(o=><tr key={o.id} className="border-b border-[#f2ece6] align-top last:border-0">
      <td className="py-4 pr-3 text-sm font-bold text-[#765039]">{displayOrderLabel(o.id,orderLabels)}</td>
      <td className="py-4 pr-3"><div className="text-sm font-semibold">{o.customer}</div><div className="text-xs text-[#928477]">{o.method}</div>{contacts[o.id]&&<div className="mt-1 max-w-48 break-words text-xs text-[#6c594d]">{contacts[o.id].phone} · {contacts[o.id].email}</div>}</td>
-     <td className="py-4 pr-3 text-sm text-[#776c63]">{o.items}</td>
-     <td className="py-4 pr-3 text-sm">{o.qty}</td>
+     <td className="py-4 pr-3 text-sm text-[#776c63]">
+      {o.orderItems?.length?<div className="space-y-1.5">{o.orderItems.map((item,index)=>{
+       const recipe=recipeById.get(item.recipeId)
+       const cans=item.cans!==undefined?Number(item.cans):recipe?Number(item.pieces??0)/getPiecesPerCan(recipe):null
+       return <div key={item.recipeId+'-'+index} className="flex flex-wrap items-baseline gap-1.5">
+        <span className="font-medium text-[#594438]">{recipe?.name??(language==='zh'?'未知饼干':'Unknown biscuit')}</span>
+        <span className="font-semibold text-[#8e5e42]">{cans!==null&&Number.isFinite(cans)?cans.toLocaleString(undefined,{maximumFractionDigits:2}):'—'} {language==='zh'?'罐':'cans'}</span>
+       </div>
+      })}</div>:<div className="space-y-1"><div>{o.items}</div><div className="text-xs text-[#8e5e42]">{o.qty}</div></div>}
+     </td>
      <td className="py-4 pr-3 text-sm font-medium">{o.date}</td>
      <td className="py-4 pr-3"><StatusPill status={o.status}/>{o.shortage&&<p className="mt-1 text-xs font-semibold text-[#bd6b48]">{language==='zh'?'原材料不足':'Ingredient shortage'}</p>}</td>
      <td className="py-4 text-right">
@@ -612,7 +620,7 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
       </select>}
      </td>
     </tr>)}
-    {visibleOrders.length===0&&<tr><td colSpan={7} className="py-8 text-center text-sm text-[#95877c]">{tr('No orders found')}</td></tr>}
+    {visibleOrders.length===0&&<tr><td colSpan={6} className="py-8 text-center text-sm text-[#95877c]">{tr('No orders found')}</td></tr>}
     </tbody>
    </table></div>
   </div>
