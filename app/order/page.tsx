@@ -74,29 +74,41 @@ export default function CustomerPage(){
    </div>:
    <form onSubmit={submit} className="grid items-start gap-7 lg:grid-cols-[minmax(0,1fr)_320px]">
     <div className="min-w-0 space-y-7">
-     <section id="biscuits" className="rounded-3xl border border-[#eee5dc] bg-[#fffefa] p-4 shadow-sm sm:p-6">
-      <div className="flex items-start justify-between gap-3"><div><div className="text-[11px] font-bold uppercase tracking-[.16em] text-[#a3765b]">Step 01 · Pick your favourites</div><h2 className="mt-2 font-serif text-2xl font-bold">Choose your biscuits</h2><p className="mt-2 text-sm text-[#847367]">Each quantity means one jar / can · 每份数量以一罐计算</p></div><ShoppingBag className="mt-1 size-6 text-[#b58a72]"/></div>
-      {loading?<p className="py-12 text-center text-sm text-[#816c5d]">Loading our cookie collection…</p>:catalogError?<p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{catalogError}</p>:products.length===0?<p className="py-12 text-center text-sm text-[#796c60]">No biscuits available for online orders yet.</p>:
-      <div className="mt-6 grid gap-4 sm:grid-cols-2">{products.map(p=>{
+
+     <section id="biscuits" className="scroll-mt-24 overflow-hidden rounded-[1.6rem] border border-[#dbe7eb] bg-white p-4 shadow-sm sm:p-6">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+       <div><p className="text-[11px] font-bold uppercase tracking-[.17em] text-[#aa7053]">01 / Shop biscuits · 选择年饼</p><h2 className="mt-2 font-serif text-2xl font-bold text-[#303943] sm:text-3xl">Our cookie collection</h2><p className="mt-1 text-sm text-[#778592]">View the cookies, choose your quantities, and review your order.</p></div>
+       <span className="rounded-full bg-[#f1f8fa] px-3 py-2 text-xs font-semibold text-[#5c7783]">{products.length} biscuit varieties</span>
+      </div>
+      <div className="mt-5 flex flex-wrap items-center gap-2">
+       <label className="relative min-w-[180px] flex-1"><Search className="pointer-events-none absolute left-3 top-3 size-4 text-[#98a4ae]"/><span className="sr-only">Search biscuits</span><input value={search} onChange={e=>setSearch(e.target.value)} placeholder="Search biscuits / 搜索年饼" className="w-full rounded-xl border border-[#dce5e9] bg-[#f9fcfd] py-2.5 pl-10 pr-9 text-sm outline-none focus:border-[#ab795a]"/>{search&&<button type="button" aria-label="Clear search" onClick={()=>setSearch('')} className="absolute right-3 top-3 text-[#7d8b94]"><X className="size-4"/></button>}</label>
+       <button type="button" aria-pressed={selectedOnly} onClick={()=>setSelectedOnly(v=>!v)} className={selectedOnly?'rounded-xl border border-[#a9674a] bg-[#f8e8df] px-3 py-2.5 text-xs font-semibold text-[#844c38]':'rounded-xl border border-[#dce5e9] bg-white px-3 py-2.5 text-xs font-semibold text-[#61717c]'}>My selected ({selected.length})</button>
+      </div>
+      {loading?<div className="mt-5 grid gap-4 sm:grid-cols-2">{[0,1,2,3].map(i=><div key={i} className="h-72 animate-pulse rounded-2xl bg-[#eef2f4]"/>)}</div>:catalogError?<p role="alert" className="mt-5 rounded-xl bg-red-50 p-4 text-sm text-red-700">{catalogError}</p>:products.length===0?<p className="py-12 text-center text-sm text-[#796c60]">No biscuits are currently available for online orders.</p>:visibleProducts.length===0?<div className="py-12 text-center"><p className="text-sm text-[#637584]">No biscuits match this filter.</p><button type="button" className="mt-3 text-sm font-semibold text-[#975d43] underline" onClick={()=>{setSearch('');setSelectedOnly(false)}}>Show all biscuits</button></div>:
+      <div className="mt-5 grid gap-4 sm:grid-cols-2">{visibleProducts.map(p=>{
        const qty=quantities[p.id]||0
        const active=qty>0
-       return <article key={p.id} className={`overflow-hidden rounded-2xl border bg-white transition-shadow ${active?'border-[#cfab93] shadow-md shadow-[#e9d1bb]/25':'border-[#ece1d7] hover:shadow-sm'}`}>
-        <div className="flex h-44 items-center justify-center overflow-hidden bg-[#f9f2e9] sm:h-48">
-         {p.image_url?<img src={p.image_url} alt={p.name+' cookie jar'} loading="lazy" className="h-full w-full object-contain p-2" onError={e=>{e.currentTarget.style.display='none'}}/>:<div className="flex flex-col items-center gap-2 text-[#b7947b]"><Cookie className="size-14" strokeWidth={1.2}/><span className="text-xs">Handmade biscuits</span></div>}
+       const hasImage=!!p.image_url&&!brokenImages[p.id]
+       return <article key={p.id} className={active?'group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#c88f72] bg-white shadow-md shadow-[#dcb9a6]/20':'group flex min-w-0 flex-col overflow-hidden rounded-2xl border border-[#e0e9ed] bg-white transition-shadow hover:shadow-md'}>
+        <div className="relative flex h-52 items-center justify-center overflow-hidden bg-gradient-to-br from-[#f5fafb] to-[#f6efe6] sm:h-56">
+         {hasImage?<img src={p.image_url!} alt={p.name} loading="lazy" className="h-full w-full object-contain p-2 transition-transform duration-300 group-hover:scale-[1.035]" onError={()=>setBrokenImages(old=>({...old,[p.id]:true}))}/>:<div className="flex flex-col items-center gap-3 text-[#8c9da3]"><div className="flex size-20 items-center justify-center rounded-full bg-white/80 shadow-inner"><ImageOff className="size-8" strokeWidth={1.2}/></div><span className="px-3 text-center text-xs font-medium">Photo coming soon · 即将上传照片</span></div>}
+         {active&&<span className="absolute right-3 top-3 rounded-full bg-[#9a6348] px-3 py-1.5 text-[11px] font-bold text-white shadow-sm">✓ {qty} selected</span>}
         </div>
-        <div className="p-4"><h3 className="min-h-12 font-semibold leading-6 text-[#4b3429]">{p.name}</h3>
-         <div className="mt-2 text-sm font-bold text-[#985e3d]">{money(Number(p.price_per_can))} <span className="font-normal text-[#8b7d70]">/ jar</span></div>
-         <div className="mt-4 flex items-center justify-between gap-2 border-t border-[#f0e8e1] pt-3">
-          <span className="text-xs text-[#8c7a6c]">{active?qty+' '+(qty===1?'jar':'jars')+' selected':'Select quantity'}</span>
+        <div className="flex flex-1 flex-col p-4">
+         <h3 className="min-h-11 text-base font-bold leading-snug text-[#33404b]">{p.name}</h3>
+         <div className="mt-1 flex items-baseline gap-1.5"><span className="text-xl font-extrabold tabular-nums text-[#9a5b40]">{money(Number(p.price_per_can))}</span><span className="text-xs text-[#89949b]">/ jar · 每罐</span></div>
+         <div className="mt-auto flex items-center justify-between gap-2 border-t border-[#edf0f2] pt-4">
+          <span className="text-xs font-medium text-[#71828c]">{qty?qty+(qty===1?' jar':' jars'):'Choose quantity'}</span>
           <div className="flex items-center gap-2">
-           <button type="button" aria-label={`Remove one jar of ${p.name}`} disabled={!qty} onClick={()=>changeQty(p.id,-1)} className="flex size-9 items-center justify-center rounded-full border border-[#ddcbbb] text-[#8e5e42] disabled:opacity-30"><Minus className="size-4"/></button>
-           <span aria-live="polite" className="w-6 text-center text-sm font-bold tabular-nums">{qty}</span>
-           <button type="button" aria-label={`Add one jar of ${p.name}`} disabled={qty>=50||cans>=100||(qty===0&&selected.length>=10)} onClick={()=>changeQty(p.id,1)} className="flex size-9 items-center justify-center rounded-full bg-[#9b6548] text-white disabled:opacity-30"><Plus className="size-4"/></button>
+           <button type="button" aria-label={'Remove one jar of '+p.name} disabled={!qty} onClick={()=>changeQty(p.id,-1)} className="flex size-11 items-center justify-center rounded-xl border border-[#d5dfe3] bg-[#f9fcfc] text-[#8c5e47] transition hover:bg-[#f4e9df] disabled:opacity-30"><Minus className="size-4"/></button>
+           <span aria-live="polite" className="w-7 text-center text-base font-bold tabular-nums">{qty}</span>
+           <button type="button" aria-label={'Add one jar of '+p.name} disabled={qty>=50||cans>=100||(qty===0&&selected.length>=10)} onClick={()=>changeQty(p.id,1)} className="flex size-11 items-center justify-center rounded-xl bg-[#985c43] text-white transition hover:bg-[#7d442d] disabled:opacity-30"><Plus className="size-4"/></button>
           </div>
-         </div></div>
+         </div>
+        </div>
        </article>
       })}</div>}
-      <p className="mt-4 text-xs text-[#998579]">Maximum 10 biscuit types and 100 jars per order.</p>
+      <p className="mt-4 text-xs text-[#7f9299]">Up to 10 biscuit varieties and 100 jars per order. 图片按原样展示，不修改饼干形状。</p>
      </section>
      <section className="rounded-3xl border border-[#eee5dc] bg-[#fffefa] p-5 shadow-sm sm:p-7">
       <div className="text-[11px] font-bold uppercase tracking-[.16em] text-[#a3765b]">Step 02 · Almost there</div>
