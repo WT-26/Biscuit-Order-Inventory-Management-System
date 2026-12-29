@@ -10,12 +10,12 @@ The project uses **Next.js 16**, **React 19**, **Tailwind CSS**, and **Supabase*
 | --- | --- |
 | Dashboard | Summarizes orders, available baked cans, historical cans baked, and remaining production by biscuit |
 | Production chart | Displays the recorded cans baked for each biscuit type using contrasting colours and labelled quantities/percentages |
-| Customer Orders | Tracks orders, statuses, biscuit types, quantities, and delivery dates |
+| Customer Orders | Tracks orders, statuses, delivery dates, and each ordered biscuit with its can quantity displayed on a separate line |
 | Biscuit Recipes | Stores ingredients per batch, pieces and cans per batch, selling price, and public visibility |
 | Ingredient Inventory | Tracks stock quantities and minimum thresholds, supporting g, kg, ml, L, and pcs |
 | Ingredient Calculator | Calculates ingredients needed for upcoming orders using batch-sized production requirements |
 | Shopping List | Shows purchase shortages and supports manually added shopping items and receiving stock |
-| Production Planning | Plans outstanding biscuit production and records baked cans |
+| Production Planning | Plans outstanding biscuit production, records baked cans, and permits controlled deletion of incorrect baking entries |
 | Notifications | Displays production, ingredient shortage, and approaching order-deadline alerts |
 
 ## Seven-day delivery awareness: ingredient purchase planning
@@ -67,6 +67,16 @@ If a recipe ingredient's unit is incompatible with its inventory unit (for examp
 The purchase planner is a **read-only forecast**, not an automatic stock reservation. Actual ingredient inventory is deducted by the existing Supabase `record_baked_cans` workflow when baking is recorded. Receiving stock is a separate explicit action.
 
 The **earliest affected date is the customer's delivery date**, not an automatically calculated purchase-by date. The seven-day window follows the browser's local calendar date, including the full seventh day; orders with invalid or missing due dates appear only under **All orders**. The Dashboard's upcoming-order panel and shortage-notification window use the same seven-day rule, excluding overdue orders. The app currently does not enforce refrigerator capacity limits or reserve stock for future batches.
+
+## Removing incorrect baking records
+
+In **Production Planning → Baking records**, every recorded event has a **Delete** button. The list is scrollable and includes older entries, not only the most recent ten. The app asks for explicit confirmation; cancelling leaves the event untouched. Deletion uses the database function in **`supabase/migrations/20261229_delete_baking_records.sql`**.
+
+**This is a required one-time SQL migration** in the BiscuitFlow Supabase project's SQL Editor before using Delete. Deploying Vercel alone **does not install** the database function. Back up production data first. This project is not accessible through the currently connected Supabase account, so execute this migration in the correct BiscuitFlow project.
+
+The database function checks the signed-in bakery administrator, serializes with baking and order completion updates, and **refuses removal if the remaining baked cans would fall below cans already allocated to completed orders**. The event is deleted atomically; production totals and available baked quantities refresh automatically.
+
+**Ingredient inventory is deliberately NOT restored when an old baking event is deleted.** Existing historical baking entries did not capture the exact ingredient amounts and units deducted at baking time; recipes may have changed since then, so recalculating and automatically restoring from today's recipe could credit the wrong amounts. If you delete a test baking event that deducted ingredient inventory, review and correct the ingredient balances separately via inventory adjustment / receiving the correct stock quantities. Deleting an event never deletes any order or its permanent order number.
 
 ## Production dashboard
 
