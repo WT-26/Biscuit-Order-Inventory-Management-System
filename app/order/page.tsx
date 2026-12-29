@@ -1,12 +1,15 @@
 'use client'
 import {useEffect,useState} from 'react'
-import {Cookie,Plus,Minus,ShoppingBag,CheckCircle2,ArrowRight,CalendarDays,Heart,PackageCheck} from 'lucide-react'
+import {Cookie,Plus,Minus,ShoppingBag,CheckCircle2,ArrowRight,CalendarDays,Heart,PackageCheck,Search,X,ImageOff} from 'lucide-react'
 type Product={id:string;name:string;price_per_can:number;image_url?:string|null}
 const money=(n:number)=>'RM '+n.toLocaleString('en-MY',{minimumFractionDigits:2,maximumFractionDigits:2})
 export default function CustomerPage(){
  const [products,setProducts]=useState<Product[]>([])
  const [loading,setLoading]=useState(true)
  const [catalogError,setCatalogError]=useState('')
+ const [search,setSearch]=useState('')
+ const [selectedOnly,setSelectedOnly]=useState(false)
+ const [brokenImages,setBrokenImages]=useState<Record<string,boolean>>({})
  const [quantities,setQuantities]=useState<Record<string,number>>({})
  const [name,setName]=useState('')
  const [phone,setPhone]=useState('')
@@ -19,6 +22,7 @@ export default function CustomerPage(){
  useEffect(()=>{let live=true;fetch('/api/guest-orders',{cache:'no-store'}).then(async r=>{const body=await r.json();if(!r.ok)throw new Error(body.error||'Catalog unavailable');if(live)setProducts(body.products||[])}).catch(e=>{if(live)setCatalogError(String(e.message||e))}).finally(()=>{if(live)setLoading(false)});return()=>{live=false}},[])
  const selected=products.filter(p=>(quantities[p.id]||0)>0).map(p=>({recipeId:p.id,cans:quantities[p.id]}))
  const cans=selected.reduce((sum,item)=>sum+item.cans,0)
+ const visibleProducts=products.filter(p=>(!selectedOnly||(quantities[p.id]||0)>0)&&p.name.toLocaleLowerCase().includes(search.trim().toLocaleLowerCase()))
  const totalPrice=selected.reduce((sum,item)=>sum+item.cans*Number(products.find(p=>p.id===item.recipeId)?.price_per_can??0),0)
  const today=new Date();const minDate=`${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`
  function changeQty(id:string,step:number){
@@ -44,20 +48,20 @@ export default function CustomerPage(){
   }catch(err){setError(err instanceof Error?err.message:'Unable to place order')}finally{setSubmitting(false)}
  }
  const inputClass='mt-2 block w-full rounded-xl border border-[#e5d8ca] bg-[#fffefa] px-4 py-3.5 text-base text-[#3b3028] outline-none transition focus:border-[#aa795e] focus:ring-2 focus:ring-[#e7d4c4]'
- return <main className="min-h-screen bg-[#f9f6f0] pb-16 text-[#392b23]">
-  <div className="border-b border-[#f1e4d6] bg-[#fffdfa]">
+ return <main className="min-h-screen bg-[#f5f9fc] pb-28 text-[#293a47] lg:pb-16">
+  <div className="sticky top-0 z-30 border-b border-[#dce8ee] bg-white/95 shadow-sm backdrop-blur-md">
    <header className="mx-auto flex max-w-6xl items-center justify-between gap-3 px-4 py-4 sm:px-6">
     <div className="flex items-center gap-3"><span className="flex size-11 items-center justify-center rounded-2xl bg-[#9e5d45] text-white"><Cookie className="size-6"/></span><div><p className="font-serif text-lg font-bold tracking-wide sm:text-xl">Tan Bakery</p><p className="text-[11px] text-[#9a7b65]">Handmade with care · 新春手工年饼</p></div></div>
-    <div className="rounded-full border border-[#ead8c6] bg-[#fcf6ee] px-3 py-1.5 text-xs font-semibold text-[#8b5b43]">CNY 2027</div>
+    <a href="#biscuits" className="rounded-full border border-[#dfd7ce] bg-[#fff8f0] px-4 py-2 text-xs font-bold text-[#874e39] transition hover:bg-[#ffedda]">Shop cookies <ArrowRight className="ml-1 inline size-3"/></a>
    </header>
   </div>
   <div className="mx-auto max-w-6xl px-4 sm:px-6">
-   <div className="relative my-6 overflow-hidden rounded-[1.75rem] border border-[#e5e5dc] bg-gradient-to-br from-[#e3f4ff] via-[#f0f8fb] to-[#f8f2e5] px-6 py-9 sm:my-9 sm:px-10 sm:py-12">
-    <div className="pointer-events-none absolute -right-8 -top-12 size-52 rounded-full border-[24px] border-white/35 sm:size-72"/>
-    <div className="relative max-w-xl"><div className="mb-3 flex items-center gap-2 text-xs font-bold uppercase tracking-[.2em] text-[#9e513e]"><Heart className="size-4"/> Freshly made</div>
-     <h1 className="font-serif text-3xl font-bold leading-tight text-[#713d36] sm:text-5xl">2027 新春年饼</h1>
-     <p className="mt-2 font-serif text-lg italic text-[#916852] sm:text-2xl">A little sweetness for every celebration.</p>
-     <p className="mt-4 max-w-md text-sm leading-7 text-[#71635b]">Browse our handmade cookies, choose your favourites by the jar and send your order directly to the bakery. 精选原材料，纯手工制作。</p>
+   <div className="relative my-5 overflow-hidden rounded-[1.8rem] border border-[#cde2e9] bg-gradient-to-br from-[#d8f0ff] via-[#eaf7fb] to-[#fff4e9] px-5 py-8 sm:my-7 sm:px-10 sm:py-11">
+    <div className="pointer-events-none absolute -right-8 top-0 hidden h-full w-2/5 opacity-50 sm:block"><div className="absolute right-10 top-5 text-8xl">🌸</div><div className="absolute right-32 bottom-4 text-6xl">🧧</div></div>
+    <div className="relative max-w-xl"><p className="text-xs font-bold tracking-[.2em] text-[#a15b45]">TAN BAKERY · 2027 CNY COLLECTION</p>
+     <h1 className="mt-3 font-serif text-3xl font-bold tracking-tight text-[#7c4033] sm:text-5xl">新春年饼 · Handmade Cookies</h1>
+     <p className="mt-3 max-w-lg text-sm leading-7 text-[#546776] sm:text-base">Your favourites, freshly made with care. 浏览年饼图片，选择罐数，轻松预订。</p>
+     <div className="mt-5 flex flex-wrap gap-2 text-xs font-semibold text-[#6c5142]"><span className="rounded-full bg-white/75 px-3 py-1.5">✓ Handmade 手工制作</span><span className="rounded-full bg-white/75 px-3 py-1.5">✓ Order by jar 按罐订购</span><span className="rounded-full bg-white/75 px-3 py-1.5">✓ Confirm before payment</span></div>
     </div>
    </div>
    {receipt?<div role="status" className="mx-auto max-w-xl rounded-3xl border border-[#e6d6c6] bg-white p-8 text-center shadow-sm">
