@@ -73,6 +73,7 @@ function BiscuitFlowPage() {
   const [bakingEvents,setBakingEvents]=useState<BakingEvent[]>([])
   const [bakingAllocations,setBakingAllocations]=useState<BakingAllocation[]>([])
   const [bakeSaving,setBakeSaving]=useState(false)
+  const [bakeDeletingId,setBakeDeletingId]=useState<string|null>(null)
   const [hydrated, setHydrated] = useState(false)
   const [user,setUser] = useState<User|null>(null)
   const [authChecked,setAuthChecked] = useState(false)
@@ -252,6 +253,22 @@ function BiscuitFlowPage() {
       setStock(refreshed)
     }finally{setBakeSaving(false)}
   }
+  async function deleteBakingRecord(event:BakingEvent){
+    if(!client||!user||!isAdmin||bakeDeletingId||bakeSaving)throw new Error('Admin session required or another baking operation is in progress')
+    const recipeName=recipes.find(recipe=>recipe.id===event.recipeId)?.name??event.recipeId
+    const confirmed=window.confirm(language==='zh'
+      ?`确定删除 ${recipeName} 的 ${event.cans} 罐烘焙记录吗？此操作无法撤销，且不会自动恢复已扣除的原材料库存。如果这些是测试数据，请手动调整库存。已分配给完成订单的罐数受到保护。`
+      :`Delete the baking record for ${event.cans} cans of ${recipeName}? This cannot be undone. Ingredient inventory will NOT be restored automatically. If this is test data, correct inventory separately. Cans allocated to completed orders are protected.`)
+    if(!confirmed)return
+    setBakeDeletingId(event.id)
+    try{
+      const {error}=await client.rpc('delete_biscuit_baking_event',{p_event_id:event.id})
+      if(error)throw new Error(error.message)
+      const response=await client.from('biscuit_baking_events').select('id,recipe_id,cans,baked_at,note').order('baked_at',{ascending:false})
+      if(response.error)throw new Error('Baking record deleted, but list refresh failed: '+response.error.message)
+      setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),bakedAt:x.baked_at,note:x.note??''})))
+    }finally{setBakeDeletingId(null)}
+  }
   async function receiveIngredient(id:string,quantity:number,unit:Unit,shoppingId?:string){
     if(!client||!user||!isAdmin)throw new Error('Admin session required')
     const {error}=await client.rpc('receive_biscuit_ingredient',{p_ingredient_id:id,p_quantity:quantity,p_unit:unit})
@@ -411,7 +428,7 @@ function BiscuitFlowPage() {
         {active === 'Ingredient Inventory' && <InventoryPage stock={stock} setStock={setStock} onDelete={deleteIngredient} />}
         {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} onShopping={() => setActive('Shopping List')} />}
         {active === 'Shopping List' && <ShoppingPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} stock={stock} onReceive={receiveIngredient} shoppingItems={shoppingItems} setShoppingItems={setShoppingItems} />}
-        {active === 'Production Planning' && <PlanningPage orders={orders} recipes={recipes} requirements={requirements} setActive={setActive} bakedTotals={bakedTotals} bakingEvents={bakingEvents} onRecord={recordBaking} saving={bakeSaving}/>}
+        {active === 'Production Planning' && <PlanningPage orders={orders} recipes={recipes} requirements={requirements} setActive={setActive} bakedTotals={bakedTotals} bakingEvents={bakingEvents} onRecord={recordBaking} onDelete={deleteBakingRecord} deletingId={bakeDeletingId} saving={bakeSaving}/>}
         {active === 'Order Calendar' && <CalendarPage orders={orders} />}
         {active === 'Notifications' && <NotificationsPage orders={orders} requirements={requirements} insights={insights} orderLabels={orderLabels} productionRemaining={productionRemaining} onNavigate={setActive} />}
         {active === 'Settings' && <SettingsPage />}
@@ -784,13 +801,16 @@ function ShoppingPage({requirements,insights,orderLabels,onReviewOverdue,stock,o
  </>
 }
 
-function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingEvents,onRecord,saving}:{orders:Order[];recipes:Recipe[];requirements:ReturnType<typeof calculateRequirements>;setActive:(page:string)=>void;bakedTotals:Record<string,number>;bakingEvents:BakingEvent[];onRecord:(recipeId:string,cans:number,note:string)=>Promise<void>;saving:boolean}){
+function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingEvents,onRecord,onDelete,deletingId,saving}:{orders:Order[];recipes:Recipe[];requirements:ReturnType<typeof calculateRequirements>;setActive:(page:string)=>void;bakedTotals:Record<string,number>;bakingEvents:BakingEvent[];onRecord:(recipeId:string,cans:number,note:string)=>Promise<void>;onDelete:(event:BakingEvent)=>Promise<void>;deletingId:string|null;saving:boolean}){
  const {language}=useLanguage()
  const [selectedRecipe,setSelectedRecipe]=useState('')
  const [bakedCans,setBakedCans]=useState('')
  const [bakingNote,setBakingNote]=useState('')
  const [saveError,setSaveError]=useState('')
  const [saveSuccess,setSaveSuccess]=useState('')
+ const [deleteError,setDeleteError]=useState('')
+ const [deleteSuccess,setDeleteSuccess]=useState('')
+ async function removeBaking(event:BakingEvent){setDeleteError('');setDeleteSuccess('');try{await onDelete(event);setDeleteSuccess(language==='zh'?'若已确认删除，记录会从列表移除。':'If confirmed, the baking record has been removed.')}catch(err){setDeleteError(err instanceof Error?err.message:'Unable to delete baking record')}}
  async function submitBaking(e:React.FormEvent<HTMLFormElement>){e.preventDefault();setSaveError('');setSaveSuccess('');const n=Number(bakedCans);const batch=recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??1;if(!selectedRecipe||!Number.isFinite(n)||n<=0||n>10000||Math.abs(n/batch-Math.round(n/batch))>1e-8){setSaveError(language==='zh'?'请选择饼干，并按每批 '+batch+' 罐的倍数输入。':'Select a biscuit and enter whole batches (multiples of '+batch+' cans).');return}try{await onRecord(selectedRecipe,n,bakingNote);setSaveSuccess((language==='zh'?'已保存 ':'Saved ')+n+(language==='zh'?' 罐烘焙记录。':' baked can(s).'));setBakedCans('');setBakingNote('')}catch(err){setSaveError(err instanceof Error?err.message:'Unable to save production')}}
  const activeOrders=orders.filter(o=>o.status!=='Draft'&&o.status!=='Completed'&&o.status!=='Cancelled').sort((a,b)=>new Date(a.date).getTime()-new Date(b.date).getTime())
  const plans=planProduction(activeOrders.map(o=>({id:o.id,status:o.status,items:o.orderItems??[]})),recipes)
@@ -801,7 +821,23 @@ function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingE
  <div className="mb-5 grid gap-3 sm:grid-cols-3">{[[(language==='zh'?'进行中的订单':'Active orders'),activeOrders.length],[(language==='zh'?'仍需制作（罐）':'Cans still needed'),remaining.reduce((a,p)=>a+p.remaining,0)],[(language==='zh'?'完整批次数':'Total full batches'),plans.reduce((a,p)=>a+p.batches,0)]].map(([name,value])=><div key={name} className="rounded-xl border bg-white p-4"><p className="text-xs text-[#998779]">{name}</p><p className="mt-1 text-2xl font-bold">{value}</p></div>)}</div>
  <div className="mb-5 rounded-2xl border bg-white p-5"><h2 className="font-serif text-lg font-bold">{language==='zh'?'记录已烘焙饼干':'Record baked biscuits'}</h2><p className="mt-1 text-xs text-gray-500">{language==='zh'?'烘焙记录会保存至 Supabase。系统按饼干种类计算可用罐数；记录烘焙将自动扣除原材料库存，但不会自动完成订单。':'Records are saved to Supabase. Baked cans are pooled by biscuit type and compared with active orders; recording deducts recipe ingredients atomically, but does not mark an order Completed.'}</p><form onSubmit={submitBaking} className="mt-4 grid gap-3 sm:grid-cols-[1fr_120px]"><label className="text-sm">{language==='zh'?'饼干种类':'Biscuit type'}<select required value={selectedRecipe} onChange={e=>setSelectedRecipe(e.target.value)} className="mt-1 w-full rounded-lg border p-2"><option value="">{language==='zh'?'选择饼干':'Select biscuit'}</option>{recipes.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select><span className="text-xs text-gray-500">{language==='zh'?'每批罐数':'Cans per batch'}: {recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??'—'}</span></label><label className="text-sm">{language==='zh'?'已烘焙罐数':'Cans baked'}<input required type="number" min="0.01" max="10000" step="0.01" value={bakedCans} onChange={e=>setBakedCans(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'按完整批次数填写':'Full batches only'}/></label><label className="text-sm sm:col-span-2">{language==='zh'?'备注（选填）':'Note (optional)'}<input maxLength={250} value={bakingNote} onChange={e=>setBakingNote(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'早间烘焙批次':'Morning baking batch'}/></label><button type="submit" disabled={saving} className="rounded-lg bg-[#8e5e42] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving?(language==='zh'?'保存中…':'Saving...'):(language==='zh'?'记录烘焙罐数':'Record baked cans')}</button></form>{saveError&&<p role="alert" className="mt-2 text-sm text-red-700">{saveError}</p>}{saveSuccess&&<p role="status" className="mt-2 text-sm text-green-700">{saveSuccess}</p>}</div>
  <div className="rounded-2xl border bg-white p-5"><h2 className="font-serif text-lg font-bold">{language==='zh'?'按饼干种类查看生产进度':'Production by biscuit type'}</h2><p className="mb-4 mt-1 text-xs text-[#96877b]">{language==='zh'?'生产批次向上取整以便规划；原材料需求按实际所需片数计算。':'Batches are rounded up for planning; ingredient demand is calculated from exact pieces required, not full rounded batches.'}</p>{plans.length===0?<p className="py-6 text-sm text-gray-500">{language==='zh'?'目前没有待生产的订单。':'No active orders to produce.'}</p>:<div className="space-y-3">{remaining.map(p=><div key={p.recipe.id} className="rounded-xl border p-4"><p className="font-semibold">{p.recipe.name}</p><p className="mt-1 text-sm">{language==='zh'?'订单需求':'Ordered'}: {p.cans} {language==='zh'?'罐':'cans'} · {language==='zh'?'已烘焙库存':'Available baked'}: {p.baked} {language==='zh'?'罐':'cans'} · <b className={p.remaining>0?'text-amber-700':'text-green-700'}>{language==='zh'?'仍需制作':'Still needed'}: {p.remaining} {language==='zh'?'罐':'cans'}</b></p><p className="text-xs text-gray-500">{p.pieces} {language==='zh'?'片':'pcs'} · {p.batches} {language==='zh'?'个预计批次':'full batch(es) estimated for demand'}</p><p className="mt-1 text-xs text-gray-500">{p.recipe.yieldPieces} {language==='zh'?'片':'pcs'} / {p.recipe.cansPerBatch??1} {language==='zh'?'罐／完整批次':'cans per full batch'}</p></div>)}</div>}</div>
- <div className="mt-5 rounded-2xl border bg-white p-5"><h2 className="mb-4 font-serif text-lg font-bold">{language==='zh'?'最近的烘焙记录':'Recent baking records'}</h2>{bakingEvents.length===0?<p className="text-sm text-gray-500">{language==='zh'?'尚无烘焙记录。':'No baking recorded yet.'}</p>:<div className="space-y-2">{bakingEvents.slice(0,10).map(e=><div key={e.id} className="flex justify-between gap-3 border-b py-2 text-sm"><span>{recipes.find(r=>r.id===e.recipeId)?.name??(language==='zh'?'未知饼干':'Unknown biscuit')} · <b>{e.cans} {language==='zh'?'罐':'cans'}</b>{e.note&&<span className="text-xs text-gray-500"> · {e.note}</span>}</span><span className="text-xs text-gray-500">{new Date(e.bakedAt).toLocaleString()}</span></div>)}</div>}</div>
+ <div className="mt-5 rounded-2xl border bg-white p-5">
+  <h2 className="font-serif text-lg font-bold">{language==='zh'?'烘焙记录':'Baking records'}</h2>
+  <p className="mb-4 mt-1 text-xs text-[#806f62]">{language==='zh'?'可删除错误或测试记录，但不会自动恢复制作时扣除的原材料。完成订单已占用的成品罐数不能被删除。':'Delete incorrect or test entries. Deleting does not restore consumed ingredients; cans reserved for completed orders cannot be removed.'}</p>
+  {deleteError&&<p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{deleteError}</p>}
+  {deleteSuccess&&<p role="status" className="mb-3 rounded-lg bg-green-50 p-3 text-sm text-green-800">{deleteSuccess}</p>}
+  {bakingEvents.length===0?<p className="text-sm text-gray-500">{language==='zh'?'尚无烘焙记录。':'No baking recorded yet.'}</p>
+  :<div className="max-h-[26rem] space-y-2 overflow-y-auto pr-1" style={{scrollbarColor:'#c7a287 #f8eee6',scrollbarWidth:'thin'}}>
+   {bakingEvents.map(e=><div key={e.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eee3d8] py-2.5 text-sm">
+    <div className="min-w-0 flex-1"><span>{recipes.find(r=>r.id===e.recipeId)?.name??(language==='zh'?'未知饼干':'Unknown biscuit')} · <b>{e.cans} {language==='zh'?'罐':'cans'}</b></span>{e.note&&<span className="break-words text-xs text-gray-500"> · {e.note}</span>}
+     <p className="mt-1 text-xs text-gray-500">{new Date(e.bakedAt).toLocaleString()}</p>
+    </div>
+    <button type="button" disabled={saving||deletingId!==null} onClick={()=>void removeBaking(e)} className="shrink-0 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
+     {deletingId===e.id?(language==='zh'?'删除中…':'Deleting…'):(language==='zh'?'删除':'Delete')}
+    </button>
+   </div>)}
+  </div>}
+ </div>
  <div className="mt-5 rounded-2xl border bg-white p-5"><h2 className="mb-4 font-serif text-lg font-bold">{language==='zh'?'按交货日期排列的订单':'Orders by delivery deadline'}</h2>{activeOrders.length===0?<p className="text-sm text-gray-500">{language==='zh'?'没有待处理的订单。':'No upcoming jobs.'}</p>:<div className="space-y-2">{activeOrders.map(o=><div key={o.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl border p-3"><div><b className="text-sm">{o.customer}</b><p className="text-xs text-gray-500">{o.qty} · {language==='zh'?'交货日期':'Due'} {o.date}</p></div><StatusPill status={o.status}/><button onClick={()=>setActive('Customer Orders')} className="rounded-lg border px-3 py-2 text-xs">{language==='zh'?'管理订单':'Manage order'}</button></div>)}</div>}</div></>
 }
 function CalendarPage({ orders }: { orders: Order[] }) {
