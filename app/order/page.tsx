@@ -122,8 +122,8 @@ export default function CustomerPage(){
       </div>
      </section>
     </div>
-    <aside className="min-w-0 lg:sticky lg:top-6">
-     <section className="rounded-3xl border border-[#e6d8cb] bg-white p-5 shadow-sm sm:p-6">
+    <aside className="min-w-0 lg:sticky lg:top-24">
+     <section id="order-summary" className="scroll-mt-24 rounded-3xl border border-[#dce7eb] bg-white p-5 shadow-sm sm:p-6">
       <div className="flex items-center gap-2"><PackageCheck className="size-5 text-[#99684b]"/><h2 className="font-serif text-xl font-bold">Your order</h2></div>
       <p className="mt-1 text-xs text-[#8c7b6e]">Review your selection before submitting</p>
       <div className="my-5 space-y-3 border-y border-[#f0e7de] py-4">
@@ -140,6 +140,7 @@ export default function CustomerPage(){
      </section>
     </aside>
    </form>}
+   {!receipt&&<div className="fixed inset-x-0 bottom-0 z-40 border-t border-[#e8ded4] bg-white/95 px-4 py-3 shadow-[0_-4px_30px_#4755691a] backdrop-blur lg:hidden"><div className="mx-auto flex max-w-6xl items-center justify-between gap-3"><div className="min-w-0"><p className="text-xs text-[#75838d]">{cans} {cans===1?'jar':'jars'} selected</p><p className="text-lg font-extrabold text-[#985c43]">{money(totalPrice)}</p></div><a href="#order-summary" className="flex items-center gap-2 rounded-xl bg-[#965d43] px-5 py-3 text-sm font-bold text-white">Review order <ArrowRight className="size-4"/></a></div></div>}
    <footer className="mt-10 pb-4 text-center text-xs text-[#978478]">Tan Bakery · Handmade biscuits with love</footer>
   </div>
  </main>
