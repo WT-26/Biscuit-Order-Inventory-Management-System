@@ -80,15 +80,6 @@ export default function CustomerPage(){
    </div>
   </header>
   <div className="mx-auto max-w-[1440px] px-4 pt-5 sm:px-8 sm:pt-8">
-   <div className="relative mb-6 overflow-hidden rounded-3xl border border-[#e9d8c4] bg-gradient-to-r from-[#fff0de] via-[#fff7ec] to-[#fdebd8] px-5 py-7 text-center shadow-sm sm:mb-8 sm:px-10 sm:py-9">
-    <div aria-hidden="true" className="pointer-events-none absolute -left-2 top-0 text-5xl opacity-80 sm:left-10 sm:text-7xl">🌸</div>
-    <div aria-hidden="true" className="pointer-events-none absolute right-4 top-3 text-5xl sm:right-12 sm:text-7xl">🏮</div>
-    <div className="relative"><p className="font-serif text-4xl font-bold italic tracking-wide text-[#ae291e] sm:text-6xl">2027</p>
-     <h2 className="mt-1 text-2xl font-bold tracking-[.1em] text-[#8f271d] sm:text-3xl">精选手工年饼</h2>
-     <p className="mt-1 font-serif text-lg italic text-[#944b37] sm:text-2xl">Premium Festive Cookies</p>
-     <p className="mx-auto mt-3 w-fit rounded-full bg-[#9d3024] px-4 py-1.5 text-xs font-semibold tracking-wide text-[#fff4e8] sm:text-sm">Handmade Festive Cookies</p>
-    </div>
-   </div>
    {receipt?<section role="status" className="mx-auto max-w-2xl rounded-3xl border border-[#eadbc9] bg-white px-6 py-12 text-center shadow-sm">
     <CheckCircle2 className="mx-auto mb-4 size-14 text-green-700"/>
     <h2 className="font-serif text-3xl font-bold">Order received!</h2>
