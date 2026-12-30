@@ -1,6 +1,6 @@
 'use client'
 import {useEffect,useState} from 'react'
-import {Cookie,Plus,Minus,ShoppingBag,CheckCircle2,UserRound,Mail,Phone,CalendarDays,Send,ImageOff} from 'lucide-react'
+import {Cookie,Plus,Minus,ShoppingBag,CheckCircle2,UserRound,Phone,CalendarDays,Send,ImageOff} from 'lucide-react'
 
 type Product={id:string;name:string;price_per_can:number;image_url?:string|null}
 const money=(n:number)=>'RM '+n.toFixed(2)
@@ -18,7 +18,6 @@ export default function CustomerPage(){
  const [quantities,setQuantities]=useState<Record<string,number>>({})
  const [name,setName]=useState('')
  const [phone,setPhone]=useState('')
- const [email,setEmail]=useState('')
  const [dueDate,setDueDate]=useState('')
  const [submitting,setSubmitting]=useState(false)
  const [error,setError]=useState('')
@@ -61,7 +60,7 @@ export default function CustomerPage(){
    const response=await fetch('/api/guest-orders',{
     method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({name:name.trim(),phone:phone.trim(),email:email.trim(),dueDate,items:selected})
+    body:JSON.stringify({name:name.trim(),phone:phone.trim(),dueDate,items:selected})
    })
    const result=await response.json()
    if(!response.ok)throw new Error(result.error||'Unable to place order')
@@ -144,7 +143,6 @@ export default function CustomerPage(){
       <h2 className="flex items-center gap-2 text-xl font-bold"><UserRound className="size-5 text-[#986449]"/>Your Details</h2>
       <div className="mt-5 space-y-4">
        <label className="block text-sm font-semibold">Name <span className="text-red-700">*</span><span className="relative block"><UserRound className="pointer-events-none absolute left-3 top-5 size-5 text-[#aa8c79]"/><input required autoComplete="name" maxLength={100} value={name} onChange={e=>setName(e.target.value)} placeholder="Your full name" className={fieldClass+' pl-11'}/></span></label>
-       <label className="block text-sm font-semibold">Email <span className="text-red-700">*</span><span className="relative block"><Mail className="pointer-events-none absolute left-3 top-5 size-5 text-[#aa8c79]"/><input required type="email" autoComplete="email" maxLength={180} value={email} onChange={e=>setEmail(e.target.value)} placeholder="Your email address" className={fieldClass+' pl-11'}/></span></label>
        <label className="block text-sm font-semibold">Phone Number <span className="text-red-700">*</span><span className="relative block"><Phone className="pointer-events-none absolute left-3 top-5 size-5 text-[#aa8c79]"/><input required type="tel" autoComplete="tel" maxLength={24} value={phone} onChange={e=>setPhone(e.target.value)} placeholder="e.g. 012-345 6789" className={fieldClass+' pl-11'}/></span></label>
        <label className="block text-sm font-semibold">Due Date <span className="text-red-700">*</span><span className="relative block"><CalendarDays className="pointer-events-none absolute left-3 top-5 size-5 text-[#aa8c79]"/><input required type="date" min={minDate} value={dueDate} onChange={e=>setDueDate(e.target.value)} className={fieldClass+' pl-11'}/></span></label>
       </div>
