@@ -42,18 +42,19 @@ export default function CustomerPage(){
  const changeQty=(id:string,change:number)=>{
   setQuantities(previous=>{
    const current=previous[id]||0
-   const currentTotal=Object.values(previous).reduce((sum,qty)=>sum+qty,0)
-   const next=Math.max(0,Math.min(50,current+change))
-   if(next>current&&(currentTotal>=100||(current===0&&Object.values(previous).filter(q=>q>0).length>=10)))return previous
+   const next=Math.max(0,current+change)
+   if(!Number.isSafeInteger(next))return previous
    return {...previous,[id]:next}
   })
+ }
+ const setQty=(id:string,value:string)=>{
+  const next=value===''?0:Number(value)
+  if(Number.isSafeInteger(next)&&next>=0)setQuantities(previous=>({...previous,[id]:next}))
  }
  async function submit(event:React.FormEvent<HTMLFormElement>){
   event.preventDefault()
   if(submitting)return
   if(!selected.length){setError('Choose at least one biscuit.');return}
-  if(selected.length>10){setError('Choose no more than 10 biscuit varieties.');return}
-  if(cans>100){setError('A single order can contain at most 100 cans.');return}
   setSubmitting(true)
   setError('')
   try{
@@ -112,8 +113,8 @@ export default function CustomerPage(){
          <div className="flex flex-wrap items-center justify-between gap-1">
           <div className="inline-flex h-10 items-center rounded-xl border border-[#ead4bf] bg-white">
            <button type="button" aria-label={'Remove one can of '+product.name} disabled={!qty} onClick={()=>changeQty(product.id,-1)} className="flex size-10 items-center justify-center rounded-l-xl hover:bg-[#f8ebdd] disabled:opacity-25"><Minus className="size-4"/></button>
-           <span aria-live="polite" className="w-7 text-center text-sm font-bold tabular-nums">{qty}</span>
-           <button type="button" aria-label={'Add one can of '+product.name} disabled={qty>=50||cans>=100||(qty===0&&selected.length>=10)} onClick={()=>changeQty(product.id,1)} className="flex size-10 items-center justify-center rounded-r-xl hover:bg-[#f8ebdd] disabled:opacity-25"><Plus className="size-4"/></button>
+           <input type="number" inputMode="numeric" min={0} step={1} aria-label={'Cans of '+product.name} value={qty||''} placeholder="0" onChange={e=>setQty(product.id,e.target.value)} className="w-12 min-w-0 appearance-none bg-transparent text-center text-sm font-bold tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none sm:w-16"/>
+           <button type="button" aria-label={'Add one can of '+product.name} onClick={()=>changeQty(product.id,1)} className="flex size-10 items-center justify-center rounded-r-xl hover:bg-[#f8ebdd] disabled:opacity-25"><Plus className="size-4"/></button>
           </div>
           <span className="text-xs text-[#816d5f]">cans</span>
          </div>
@@ -121,7 +122,6 @@ export default function CustomerPage(){
        </article>
       })}
      </div>}
-     <p className="mt-4 text-xs text-[#8a7565]">Maximum 10 biscuit types and 100 cans per order.</p>
     </section>
     <aside className="min-w-0 space-y-5 lg:sticky lg:top-5">
      <section className="overflow-hidden rounded-2xl border border-[#e8d7c4] bg-white shadow-sm">

@@ -25,7 +25,8 @@ export async function POST(request:Request){
  if(!body||typeof body!=='object'||Array.isArray(body))return NextResponse.json({error:'Invalid request'},{status:400})
  const b=body as Record<string,unknown>
  if(typeof b.name!=='string'||typeof b.phone!=='string'||typeof b.dueDate!=='string'||!Array.isArray(b.items))return NextResponse.json({error:'Complete your contact details and order'},{status:400})
- if(b.name.length>100||b.phone.length>24||b.dueDate.length!==10||b.items.length>10)return NextResponse.json({error:'Invalid order size'},{status:400})
+ if(b.name.length>100||b.phone.length>24||b.dueDate.length!==10||b.items.length===0)return NextResponse.json({error:'Invalid order size'},{status:400})
+ if(b.items.some(item=>!item||typeof item!=='object'||Array.isArray(item)||typeof item.recipeId!=='string'||!Number.isSafeInteger(item.cans)||item.cans<1))return NextResponse.json({error:'Choose positive whole-number quantities'},{status:400})
  const {data,error}=await db.rpc('submit_guest_biscuit_order',{p_name:b.name,p_phone:b.phone,p_email:null,p_due_date:b.dueDate,p_items:b.items})
  if(error)return NextResponse.json({error:error.message},{status:400})
  const receipt=await db.rpc('guest_order_total',{p_order_id:data})
