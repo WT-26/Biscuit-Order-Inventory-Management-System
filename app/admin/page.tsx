@@ -19,7 +19,7 @@ type Order = { id: string; createdAt?:string; orderNumber?:number|null; confirme
 
 type BakingAllocation = {orderId:string;recipeId:string;cans:number}
 type BakingEvent = {id:string;recipeId:string;cans:number;bakedAt:string;note:string}
-type GuestContact = { order_id:string; phone:string; email:string }
+type GuestContact = { order_id:string; phone:string; email:string|null; placed_at?:string|null }
 type ShoppingItem = { id:string; ingredientId:string; quantity:number; unit:Unit }
 const ingredientNameCollator = new Intl.Collator('en', { sensitivity: 'base' })
 const compareIngredientNames = (a:string,b:string) => ingredientNameCollator.compare(a.trim(),b.trim())
@@ -139,7 +139,7 @@ function BiscuitFlowPage() {
       client.from('biscuit_recipes').select('*'),
       client.from('biscuit_stock').select('*'),
       client.from('biscuit_shopping_items').select('*'),
-      client.from('biscuit_guest_order_contacts').select('order_id,phone,email'),
+      client.from('biscuit_guest_order_contacts').select('order_id,phone,email,placed_at'),
       client.from('biscuit_baking_events').select('id,recipe_id,cans,baked_at,note').order('baked_at',{ascending:false}),
       client.from('biscuit_baking_allocations').select('order_id,recipe_id,cans'),
     ]).then(([o,r,i,shopping,contacts,baking,allocations])=>{
@@ -593,7 +593,7 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
 }){
  const {tr,language}=useLanguage()
  const [statusFilter,setStatusFilter]=useState<'All'|Status>('Pending')
- const [sortBy,setSortBy]=useState<'date'|'number'|'quantity'>('date')
+ const [sortBy,setSortBy]=useState<'date'|'number'|'quantity'|'submitted'>('date')
  const [sortDirection,setSortDirection]=useState<'asc'|'desc'>('asc')
  const recipeById=useMemo(()=>new Map(recipes.map(recipe=>[recipe.id,recipe])),[recipes])
  const orderCans=(order:Order):number|null=>{
@@ -607,12 +607,25 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
   }
   return total
  }
+ const submittedTimestamp=(order:Order):number|null=>{
+  // Guest contact's placed_at is the storefront submission time.
+  // Admin-created orders use their creation time.
+  for(const timestamp of [contacts[order.id]?.placed_at,order.createdAt]){
+   const parsed=Date.parse(timestamp??'')
+   if(Number.isFinite(parsed))return parsed
+  }
+  return null
+ }
+ const submittedDateFormat=new Intl.DateTimeFormat(language==='zh'?'zh-CN':'en-MY',{timeZone:'Asia/Kuala_Lumpur',year:'numeric',month:'short',day:'numeric'})
+ const submittedTimeFormat=new Intl.DateTimeFormat(language==='zh'?'zh-CN':'en-MY',{timeZone:'Asia/Kuala_Lumpur',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'})
  const visibleOrders=useMemo(()=>orders.filter(o=>statusFilter==='All'||o.status===statusFilter).sort((a,b)=>{
   let left:number|null=null,right:number|null=null
   if(sortBy==='date'){
    const aa=Date.parse(a.date),bb=Date.parse(b.date)
    left=Number.isFinite(aa)?aa:null
    right=Number.isFinite(bb)?bb:null
+  }else if(sortBy==='submitted'){
+   left=submittedTimestamp(a);right=submittedTimestamp(b)
   }else if(sortBy==='number'){
    left=a.orderNumber??null;right=b.orderNumber??null
   }else{
@@ -624,7 +637,7 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
   if(right===null&&left!==null)return -1
   const diff=left!==null&&right!==null?left-right:0
   return (sortDirection==='asc'?diff:-diff)||a.id.localeCompare(b.id)
- }),[orders,statusFilter,sortBy,sortDirection,recipeById])
+ }),[orders,statusFilter,sortBy,sortDirection,recipeById,contacts])
  return <>
   <PageHeading eyebrow="Workspace / Orders" title="Customer orders"
    description={language==='zh'?'先确认草稿订单，确认后才会分配永久订单编号并加入生产与采购计算。':'Review drafts first. Confirmation assigns a permanent number and adds the order to production and shopping planning.'}
@@ -638,8 +651,9 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
     <span className="text-xs text-[#8a796c]">{visibleOrders.length} {language==='zh'?'笔订单':'orders'}</span>
     <div className="flex flex-wrap items-end gap-2">
      <label className="text-xs font-semibold text-[#665548]">{language==='zh'?'排序方式':'Sort by'}
-      <select aria-label="Sort orders by" value={sortBy} onChange={e=>setSortBy(e.target.value as 'date'|'number'|'quantity')} className="mt-1 block min-w-36 rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm text-[#44352a]">
+      <select aria-label="Sort orders by" value={sortBy} onChange={e=>setSortBy(e.target.value as 'date'|'number'|'quantity'|'submitted')} className="mt-1 block min-w-36 rounded-lg border border-[#e5d7cb] bg-white px-3 py-2 text-sm text-[#44352a]">
        <option value="date">{language==='zh'?'交货日期':'Delivery date'}</option>
+        <option value="submitted">{language==='zh'?'下单时间':'Submitted at'}</option>
        <option value="number">{language==='zh'?'订单编号':'Order number'}</option>
        <option value="quantity">{language==='zh'?'饼干总罐数':'Total biscuit cans'}</option>
       </select>
@@ -649,9 +663,9 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
      </button>
     </div>
    </div>
-   <div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left">
-    <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干及数量':'Biscuits and quantities'}</th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
-    <tbody>{visibleOrders.map(o=><tr key={o.id} className="border-b border-[#f2ece6] align-top last:border-0">
+   <div className="overflow-x-auto"><table className="w-full min-w-[900px] text-left">
+    <thead><tr className="border-b border-[#eee7df] text-xs font-bold text-[#857265]"><th className="pb-3">{language==='zh'?'订单编号':'Order number'}</th><th className="pb-3">{language==='zh'?'客户':'Customer'}</th><th className="pb-3">{language==='zh'?'饼干及数量':'Biscuits and quantities'}</th><th className="pb-3">{language==='zh'?'下单时间':'Submitted at'}<span className="block text-[10px] font-normal">MYT (UTC+8)</span></th><th className="pb-3">{language==='zh'?'交货日期':'Due date'}</th><th className="pb-3">{language==='zh'?'状态':'Status'}</th><th className="pb-3">{language==='zh'?'操作':'Action'}</th></tr></thead>
+    <tbody>{visibleOrders.map(o=>{const submitted=submittedTimestamp(o);return <tr key={o.id} className="border-b border-[#f2ece6] align-top last:border-0">
      <td className="py-4 pr-3 text-sm font-bold text-[#765039]">{displayOrderLabel(o.id,orderLabels)}</td>
      <td className="py-4 pr-3"><div className="text-sm font-semibold">{o.customer}</div><div className="text-xs text-[#928477]">{o.method}</div>{contacts[o.id]&&<div className="mt-1 max-w-48 break-words text-xs text-[#6c594d]">{contacts[o.id].phone} · {contacts[o.id].email}</div>}</td>
      <td className="py-4 pr-3 text-sm text-[#776c63]">
@@ -664,6 +678,7 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
        </div>
       })}</div>:<div className="space-y-1"><div>{o.items}</div><div className="text-xs text-[#8e5e42]">{o.qty}</div></div>}
      </td>
+     <td className="whitespace-nowrap py-4 pr-3 text-sm font-medium">{submitted===null?'—':<time dateTime={new Date(submitted).toISOString()}><span className="block">{submittedDateFormat.format(submitted)}</span><span className="block text-xs text-[#928477]">{submittedTimeFormat.format(submitted)}</span></time>}</td>
      <td className="py-4 pr-3 text-sm font-medium">{o.date}</td>
      <td className="py-4 pr-3"><StatusPill status={o.status}/>{o.shortage&&<p className="mt-1 text-xs font-semibold text-[#bd6b48]">{language==='zh'?'原材料不足':'Ingredient shortage'}</p>}</td>
      <td className="py-4 text-right">
@@ -678,8 +693,8 @@ function OrdersPage({orders,recipes,orderLabels,contacts,setOrders,onConfirm,con
        <option value="Cancelled">{tr('Cancelled')}</option>
       </select>}
      </td>
-    </tr>)}
-    {visibleOrders.length===0&&<tr><td colSpan={6} className="py-8 text-center text-sm text-[#95877c]">{tr('No orders found')}</td></tr>}
+    </tr>})}
+    {visibleOrders.length===0&&<tr><td colSpan={7} className="py-8 text-center text-sm text-[#95877c]">{tr('No orders found')}</td></tr>}
     </tbody>
    </table></div>
   </div>
