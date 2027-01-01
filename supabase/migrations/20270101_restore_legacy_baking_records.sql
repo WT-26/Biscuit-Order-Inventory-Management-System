@@ -3,7 +3,7 @@
 -- Legacy records have no historical ingredient snapshot; require explicit reviewed
 -- confirmation of the current recipe and recorded batches before reversing.
 begin;
-do $
+do $migration_check$
 begin
  if to_regprocedure('public.adjust_baking_record(uuid,text,numeric,integer,text)') is null
  or not exists (select 1 from information_schema.columns where table_schema='public'
@@ -11,7 +11,7 @@ begin
    raise exception 'Apply 20270101_baking_record_adjustments.sql first';
  end if;
 end;
-$;
+$migration_check$;
 create or replace function public.restore_legacy_baking_record(
  p_event_id uuid, p_confirmed_preview jsonb default null
 ) returns jsonb
