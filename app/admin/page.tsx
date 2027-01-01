@@ -18,7 +18,9 @@ type Status = 'Draft' | 'Pending' | 'In Progress' | 'Completed' | 'Cancelled'
 type Order = { id: string; createdAt?:string; orderNumber?:number|null; confirmedAt?:string|null; customer: string; items: string; qty: string; date: string; status: Status; method: string; shortage?: boolean; orderItems?: OrderItem[]; totalPrice?:number|null }
 
 type BakingAllocation = {orderId:string;recipeId:string;cans:number}
-type BakingEvent = {id:string;recipeId:string;cans:number;batchCount:number|null;bakedAt:string;note:string}
+type BakingEvent = {id:string;recipeId:string;cans:number;batchCount:number|null;bakedAt:string;note:string;discardedCans:number;ingredientSnapshotAvailable:boolean;discardLog:{cans:number;reason:string;at:string}[]}
+type BakingAction = 'edit'|'discard'|'delete'
+type BakingAdjustment = {action:BakingAction;cans?:number;batches?:number|null;reason?:string}
 type GuestContact = { order_id:string; phone:string; email:string|null; placed_at?:string|null }
 type ShoppingItem = { id:string; ingredientId:string; quantity:number; unit:Unit }
 const ingredientNameCollator = new Intl.Collator('en', { sensitivity: 'base' })
@@ -157,7 +159,7 @@ function BiscuitFlowPage() {
         stock:new Map(loadedStock.map(x=>[x.id,JSON.stringify(x)])),
         shopping:new Map(loadedShopping.map(x=>[x.id,JSON.stringify(x)]))
       }
-      setBakingAllocations((allocations.data??[]).map(x=>({orderId:x.order_id,recipeId:x.recipe_id,cans:Number(x.cans)})));setBakingEvents((baking.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),batchCount:x.batch_count==null?null:Number(x.batch_count),bakedAt:x.baked_at,note:x.note??''})));setGuestContacts(Object.fromEntries((contacts.data??[]).map(c=>[c.order_id,c as GuestContact])));setOrders(loadedOrders);setRecipes(loadedRecipes);setStock(loadedStock);setShoppingItems(loadedShopping);setHydrated(true)
+      setBakingAllocations((allocations.data??[]).map(x=>({orderId:x.order_id,recipeId:x.recipe_id,cans:Number(x.cans)})));setBakingEvents((baking.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),batchCount:x.batch_count==null?null:Number(x.batch_count),bakedAt:x.baked_at,note:x.note??'',discardedCans:Number(x.discarded_cans??0),ingredientSnapshotAvailable:Array.isArray(x.ingredient_snapshot)&&x.ingredient_snapshot.length>0&&x.batch_count!=null,discardLog:Array.isArray(x.discard_log)?x.discard_log:[]})));setGuestContacts(Object.fromEntries((contacts.data??[]).map(c=>[c.order_id,c as GuestContact])));setOrders(loadedOrders);setRecipes(loadedRecipes);setStock(loadedStock);setShoppingItems(loadedShopping);setHydrated(true)
     }).catch(e=>{if(live)setCloudError(String(e))})
     return ()=>{live=false}
   },[client,user?.id,isAdmin])
@@ -240,14 +242,14 @@ function BiscuitFlowPage() {
     setBusy(false)
   }
   async function recordBaking(recipeId:string,cans:number,batchCount:number,note:string){
-    if(!client||!user||!isAdmin||bakeSaving)throw new Error('Admin session required')
+    if(!client||!user||!isAdmin||bakeSaving||bakeDeletingId)throw new Error('Admin session required')
     setBakeSaving(true)
     try{
       const {error}=await client.rpc('record_baked_batches',{p_recipe_id:recipeId,p_cans:cans,p_batches:batchCount,p_note:note})
       if(error)throw new Error(error.code==='PGRST202'?(language==='zh'?'请先在 Supabase 执行 20270101_record_baking_batches.sql。':'Run 20270101_record_baking_batches.sql in Supabase SQL Editor before recording batches.'):error.message)
       const response=await client.from('biscuit_baking_events').select('*').order('baked_at',{ascending:false})
       if(response.error)throw new Error('Baking saved but history refresh failed: '+response.error.message)
-      setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),batchCount:x.batch_count==null?null:Number(x.batch_count),bakedAt:x.baked_at,note:x.note??''})))
+      setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),batchCount:x.batch_count==null?null:Number(x.batch_count),bakedAt:x.baked_at,note:x.note??'',discardedCans:Number(x.discarded_cans??0),ingredientSnapshotAvailable:Array.isArray(x.ingredient_snapshot)&&x.ingredient_snapshot.length>0&&x.batch_count!=null,discardLog:Array.isArray(x.discard_log)?x.discard_log:[]})))
       const stockResult=await client.from('biscuit_stock').select('*')
       if(stockResult.error)throw new Error('Baking saved, but ingredient inventory refresh failed: '+stockResult.error.message)
       const refreshed:StockItem[]=(stockResult.data??[]).map(x=>({id:x.id,name:x.name,quantity:Number(x.quantity),minimum:Number(x.minimum),unit:x.unit as Unit}))
@@ -255,21 +257,22 @@ function BiscuitFlowPage() {
       setStock(refreshed)
     }finally{setBakeSaving(false)}
   }
-  async function deleteBakingRecord(event:BakingEvent){
+  async function adjustBakingRecord(event:BakingEvent,change:BakingAdjustment){
     if(!client||!user||!isAdmin||bakeDeletingId||bakeSaving)throw new Error('Admin session required or another baking operation is in progress')
-    const recipeName=recipes.find(recipe=>recipe.id===event.recipeId)?.name??event.recipeId
-    const confirmed=window.confirm(language==='zh'
-      ?`确定删除 ${recipeName} 的 ${event.cans} 罐烘焙记录吗？此操作无法撤销，且不会自动恢复已扣除的原材料库存。如果这些是测试数据，请手动调整库存。已分配给完成订单的罐数受到保护。`
-      :`Delete the baking record for ${event.cans} cans of ${recipeName}? This cannot be undone. Ingredient inventory will NOT be restored automatically. If this is test data, correct inventory separately. Cans allocated to completed orders are protected.`)
-    if(!confirmed)return false
     setBakeDeletingId(event.id)
     try{
-      const {error}=await client.rpc('delete_biscuit_baking_event',{p_event_id:event.id})
-      if(error)throw new Error(error.message)
-      const response=await client.from('biscuit_baking_events').select('*').order('baked_at',{ascending:false})
-      if(response.error)throw new Error('Baking record deleted, but list refresh failed: '+response.error.message)
-      setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),batchCount:x.batch_count==null?null:Number(x.batch_count),bakedAt:x.baked_at,note:x.note??''})))
-      return true
+      const {error}=await client.rpc('adjust_baking_record',{p_event_id:event.id,p_action:change.action,p_cans:change.cans??null,p_batches:change.batches??null,p_reason:change.reason??''})
+      if(error)throw new Error(error.code==='PGRST202'?(language==='zh'?'请先在 Supabase 执行 20270101_baking_record_adjustments.sql。':'Run 20270101_baking_record_adjustments.sql in Supabase SQL Editor first.'):error.message)
+      const [response,stockResult]=await Promise.all([client.from('biscuit_baking_events').select('*').order('baked_at',{ascending:false}),client.from('biscuit_stock').select('*')])
+      if(!response.error)setBakingEvents((response.data??[]).map(x=>({id:x.id,recipeId:x.recipe_id,cans:Number(x.cans),batchCount:x.batch_count==null?null:Number(x.batch_count),bakedAt:x.baked_at,note:x.note??'',discardedCans:Number(x.discarded_cans??0),ingredientSnapshotAvailable:Array.isArray(x.ingredient_snapshot)&&x.ingredient_snapshot.length>0&&x.batch_count!=null,discardLog:Array.isArray(x.discard_log)?x.discard_log:[]})))
+      if(!stockResult.error){
+        const refreshed:StockItem[]=(stockResult.data??[]).map(x=>({id:x.id,name:x.name,quantity:Number(x.quantity),minimum:Number(x.minimum),unit:x.unit as Unit}))
+        previous.current.stock=new Map(refreshed.map(x=>[x.id,JSON.stringify(x)]))
+        setStock(refreshed)
+      }
+      if(response.error||stockResult.error){
+        setCloudError(language==='zh'?'操作已保存，但刷新失败。请重新加载页面。':'Adjustment saved, but refresh failed. Reload the page before making another change.')
+      }
     }finally{setBakeDeletingId(null)}
   }
   async function uploadRecipePhoto(recipe:Recipe,file:File):Promise<string>{
@@ -303,7 +306,7 @@ function BiscuitFlowPage() {
     setStock(old=>old.filter(item=>item.id!==ingredientId))
   }
   const sortedStock = useMemo(() => [...stock].sort((a,b) => compareIngredientNames(a.name,b.name) || a.id.localeCompare(b.id)), [stock])
-  const bakedTotals=useMemo(()=>Object.fromEntries(recipes.map(r=>[r.id,Math.max(0,bakingEvents.filter(e=>e.recipeId===r.id).reduce((a,e)=>a+e.cans,0)-bakingAllocations.filter(a=>a.recipeId===r.id).reduce((n,a)=>n+a.cans,0))])),[recipes,bakingEvents,bakingAllocations])
+  const bakedTotals=useMemo(()=>Object.fromEntries(recipes.map(r=>[r.id,Math.max(0,bakingEvents.filter(e=>e.recipeId===r.id).reduce((a,e)=>a+e.cans-e.discardedCans,0)-bakingAllocations.filter(a=>a.recipeId===r.id).reduce((n,a)=>n+a.cans,0))])),[recipes,bakingEvents,bakingAllocations])
   const totalBakedHistory=useMemo(()=>Object.fromEntries(recipes.map(r=>[r.id,bakingEvents.filter(e=>e.recipeId===r.id).reduce((n,e)=>n+e.cans,0)])),[recipes,bakingEvents])
   const insights=useMemo(()=>buildProductionInsights(orders,recipes,sortedStock,bakedTotals,totalBakedHistory),[orders,recipes,sortedStock,bakedTotals,totalBakedHistory])
   const orderLabels=useMemo(()=>buildOrderLabels(orders),[orders])
@@ -444,7 +447,7 @@ function BiscuitFlowPage() {
         {active === 'Ingredient Inventory' && <InventoryPage stock={sortedStock} setStock={setStock} onDelete={deleteIngredient} />}
         {active === 'Ingredient Calculator' && <CalculatorPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} onShopping={() => setActive('Shopping List')} />}
         {active === 'Shopping List' && <ShoppingPage requirements={requirements} insights={insights} orderLabels={orderLabels} onReviewOverdue={()=>{setOverdueSelected([]);setOverdueError('');setOverdueOpen(true)}} stock={sortedStock} onReceive={receiveIngredient} shoppingItems={shoppingItems} setShoppingItems={setShoppingItems} />}
-        {active === 'Production Planning' && <PlanningPage orders={orders} recipes={recipes} requirements={requirements} setActive={setActive} bakedTotals={bakedTotals} bakingEvents={bakingEvents} onRecord={recordBaking} onDelete={deleteBakingRecord} deletingId={bakeDeletingId} saving={bakeSaving}/>}
+        {active === 'Production Planning' && <PlanningPage orders={orders} recipes={recipes} requirements={requirements} setActive={setActive} bakedTotals={bakedTotals} bakingEvents={bakingEvents} onRecord={recordBaking} onAdjust={adjustBakingRecord} deletingId={bakeDeletingId} saving={bakeSaving}/>}
         {active === 'Order Calendar' && <CalendarPage orders={orders} />}
         {active === 'Notifications' && <NotificationsPage orders={orders} requirements={requirements} insights={insights} orderLabels={orderLabels} productionRemaining={productionRemaining} onNavigate={setActive} />}
         {active === 'Settings' && <SettingsPage />}
@@ -878,7 +881,7 @@ function ShoppingPage({requirements,insights,orderLabels,onReviewOverdue,stock,o
  </>
 }
 
-function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingEvents,onRecord,onDelete,deletingId,saving}:{orders:Order[];recipes:Recipe[];requirements:ReturnType<typeof calculateRequirements>;setActive:(page:string)=>void;bakedTotals:Record<string,number>;bakingEvents:BakingEvent[];onRecord:(recipeId:string,cans:number,batchCount:number,note:string)=>Promise<void>;onDelete:(event:BakingEvent)=>Promise<boolean>;deletingId:string|null;saving:boolean}){
+function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingEvents,onRecord,onAdjust,deletingId,saving}:{orders:Order[];recipes:Recipe[];requirements:ReturnType<typeof calculateRequirements>;setActive:(page:string)=>void;bakedTotals:Record<string,number>;bakingEvents:BakingEvent[];onRecord:(recipeId:string,cans:number,batchCount:number,note:string)=>Promise<void>;onAdjust:(event:BakingEvent,change:BakingAdjustment)=>Promise<void>;deletingId:string|null;saving:boolean}){
  const {language}=useLanguage()
  const [selectedRecipe,setSelectedRecipe]=useState('')
  const sortedRecipes=useMemo(()=>[...recipes].sort((a,b)=>compareIngredientNames(a.name,b.name)||a.id.localeCompare(b.id)),[recipes])
@@ -890,10 +893,27 @@ function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingE
  const [saveSuccess,setSaveSuccess]=useState('')
  const [deleteError,setDeleteError]=useState('')
  const [deleteSuccess,setDeleteSuccess]=useState('')
- async function removeBaking(event:BakingEvent){setDeleteError('');setDeleteSuccess('');try{const deleted=await onDelete(event);if(deleted)setDeleteSuccess(language==='zh'?'烘焙记录已删除。':'Baking record deleted.')}catch(err){setDeleteError(err instanceof Error?err.message:'Unable to delete baking record')}}
+ const [adjustment,setAdjustment]=useState<{id:string;action:BakingAction}|null>(null)
+ const [adjustCans,setAdjustCans]=useState('')
+ const [adjustBatches,setAdjustBatches]=useState('')
+ const [adjustReason,setAdjustReason]=useState('')
+ function openAdjustment(event:BakingEvent,action:BakingAction){
+  setDeleteError('');setDeleteSuccess('');setAdjustment({id:event.id,action})
+  setAdjustCans(action==='edit'?String(event.cans):'');setAdjustBatches(event.batchCount==null?'':String(event.batchCount));setAdjustReason('')
+ }
+ async function submitAdjustment(e:React.FormEvent<HTMLFormElement>,event:BakingEvent){
+  e.preventDefault();if(!adjustment||saving||deletingId!==null)return
+  setDeleteError('');setDeleteSuccess('')
+  const action=adjustment.action
+  try{
+   await onAdjust(event,{action,cans:action==='delete'?undefined:Number(adjustCans),batches:action==='edit'?(adjustBatches===''?null:Number(adjustBatches)):undefined,reason:adjustReason})
+   setAdjustment(null)
+   setDeleteSuccess(action==='discard'?(language==='zh'?'已记录报废，原材料库存不变。':'Damaged cans discarded; ingredients unchanged.'):action==='delete'?(language==='zh'?'错误记录已删除，原材料已恢复。':'Incorrect record deleted and ingredients restored.'):(language==='zh'?'烘焙记录已修正。':'Baking record corrected.'))
+  }catch(err){setDeleteError(err instanceof Error?err.message:'Unable to adjust baking record')}
+ }
  async function submitBaking(e:React.FormEvent<HTMLFormElement>){
   e.preventDefault();setSaveError('');setSaveSuccess('')
-  if(saving)return
+  if(saving||deletingId!==null)return
   const n=Number(bakedCans),batches=Number(bakedBatches)
   if(!selectedRecipe||!Number.isFinite(n)||n<=0||n>10000||Math.abs(n*100-Math.round(n*100))>1e-8||!Number.isSafeInteger(batches)||batches<1||batches>10000){
    setSaveError(language==='zh'?'请选择饼干，输入实际成品罐数及正整数批次数。':'Select a biscuit, enter the actual cans produced and a positive whole number of batches.');return
@@ -911,22 +931,44 @@ function PlanningPage({orders,recipes,requirements,setActive,bakedTotals,bakingE
  return <><PageHeading eyebrow="Workspace / Production" title="Production planning" description={language==='zh'?'记录烘焙数量，已完成订单自动扣除，新的订单增加需求。':'Baked cans become available stock; completed orders consume cans and new orders increase demand.'} action={<button onClick={()=>setActive('Customer Orders')} className="rounded-lg bg-[#8e5e42] px-4 py-2.5 text-sm font-semibold text-white">{language==='zh'?'查看订单':'View orders'}</button>}/>
  {short.length>0&&<div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-950"><AlertTriangle className="mr-2 inline size-4"/> {short.length} {language==='zh'?'种原材料库存不足，影响生产。':'ingredient shortage(s) affect production.'} <button className="ml-2 underline" onClick={()=>setActive('Shopping List')}>{language==='zh'?'打开采购清单':'Open shopping list'}</button></div>}
  <div className="mb-5 grid gap-3 sm:grid-cols-3">{[[(language==='zh'?'进行中的订单':'Active orders'),activeOrders.length],[(language==='zh'?'仍需制作（罐）':'Cans still needed'),remaining.reduce((a,p)=>a+p.remaining,0)],[(language==='zh'?'完整批次数':'Total full batches'),plans.reduce((a,p)=>a+p.batches,0)]].map(([name,value])=><div key={name} className="rounded-xl border bg-white p-4"><p className="text-xs text-[#998779]">{name}</p><p className="mt-1 text-2xl font-bold">{value}</p></div>)}</div>
- <div className="mb-5 rounded-2xl border bg-white p-5"><h2 className="font-serif text-lg font-bold">{language==='zh'?'记录已烘焙饼干':'Record baked biscuits'}</h2><p className="mt-1 text-xs text-gray-500">{language==='zh'?'烘焙记录会保存至 Supabase。实际成品罐数计入可用库存，原材料按实际制作批次数扣除，不会自动完成订单。':'Records are saved to Supabase. Actual cans are added to available production stock. Ingredients are deducted according to the number of batches baked; orders are not automatically completed.'}</p><form onSubmit={submitBaking} className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm sm:col-span-2">{language==='zh'?'饼干种类':'Biscuit type'}<select required value={selectedRecipe} onChange={e=>setSelectedRecipe(e.target.value)} className="mt-1 block w-full max-w-xl rounded-lg border border-[#e5dbd1] bg-white p-2.5 text-sm text-[#302923] focus:border-[#8e5e42] focus:outline-none focus:ring-2 focus:ring-[#e9d5c4]" style={{colorScheme:'light'}}><option value="" style={{backgroundColor:'#ffffff',color:'#302923'}}>{language==='zh'?'选择饼干':'Select biscuit'}</option>{sortedRecipes.map(r=><option key={r.id} value={r.id} style={{backgroundColor:'#ffffff',color:'#302923'}}>{r.name}</option>)}</select><span className="mt-1 block text-xs text-gray-500">{language==='zh'?'每批罐数':'Cans per batch'}: {recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??'—'}</span></label><label className="text-sm">{language==='zh'?'实际成品罐数':'Actual cans produced'}<input required type="number" min="0.01" max="10000" step="0.01" value={bakedCans} onChange={e=>setBakedCans(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'例如 23':'e.g. 23'}/></label><label className="text-sm">{language==='zh'?'实际制作批次数':'Batches baked'}<input required type="number" min="1" max="10000" step="1" inputMode="numeric" value={bakedBatches} onChange={e=>setBakedBatches(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'例如 4':'e.g. 4'}/></label>{selectedBatchYield!=null&&Number(bakedBatches)>0&&<p className="rounded-lg bg-[#f8f1e8] p-3 text-xs text-[#765039] sm:col-span-2">{language==='zh'?`预计产量：${Number((selectedBatchYield*Number(bakedBatches)).toFixed(2))} 罐 · 原材料按 ${bakedBatches} 批扣除。`:`Expected yield: ${Number((selectedBatchYield*Number(bakedBatches)).toFixed(2))} cans · ingredients deducted for ${bakedBatches} batches.`}</p>}<label className="text-sm sm:col-span-2">{language==='zh'?'备注（选填）':'Note (optional)'}<input maxLength={250} value={bakingNote} onChange={e=>setBakingNote(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'早间烘焙批次':'Morning baking batch'}/></label><button type="submit" disabled={saving} className="rounded-lg bg-[#8e5e42] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving?(language==='zh'?'保存中…':'Saving...'):(language==='zh'?'记录烘焙罐数':'Record baked cans')}</button></form>{saveError&&<p role="alert" className="mt-2 text-sm text-red-700">{saveError}</p>}{saveSuccess&&<p role="status" className="mt-2 text-sm text-green-700">{saveSuccess}</p>}</div>
+ <div className="mb-5 rounded-2xl border bg-white p-5"><h2 className="font-serif text-lg font-bold">{language==='zh'?'记录已烘焙饼干':'Record baked biscuits'}</h2><p className="mt-1 text-xs text-gray-500">{language==='zh'?'烘焙记录会保存至 Supabase。实际成品罐数计入可用库存，原材料按实际制作批次数扣除，不会自动完成订单。':'Records are saved to Supabase. Actual cans are added to available production stock. Ingredients are deducted according to the number of batches baked; orders are not automatically completed.'}</p><form onSubmit={submitBaking} className="mt-4 grid gap-3 sm:grid-cols-2"><label className="text-sm sm:col-span-2">{language==='zh'?'饼干种类':'Biscuit type'}<select required value={selectedRecipe} onChange={e=>setSelectedRecipe(e.target.value)} className="mt-1 block w-full max-w-xl rounded-lg border border-[#e5dbd1] bg-white p-2.5 text-sm text-[#302923] focus:border-[#8e5e42] focus:outline-none focus:ring-2 focus:ring-[#e9d5c4]" style={{colorScheme:'light'}}><option value="" style={{backgroundColor:'#ffffff',color:'#302923'}}>{language==='zh'?'选择饼干':'Select biscuit'}</option>{sortedRecipes.map(r=><option key={r.id} value={r.id} style={{backgroundColor:'#ffffff',color:'#302923'}}>{r.name}</option>)}</select><span className="mt-1 block text-xs text-gray-500">{language==='zh'?'每批罐数':'Cans per batch'}: {recipes.find(r=>r.id===selectedRecipe)?.cansPerBatch??'—'}</span></label><label className="text-sm">{language==='zh'?'实际成品罐数':'Actual cans produced'}<input required type="number" min="0.01" max="10000" step="0.01" value={bakedCans} onChange={e=>setBakedCans(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'例如 23':'e.g. 23'}/></label><label className="text-sm">{language==='zh'?'实际制作批次数':'Batches baked'}<input required type="number" min="1" max="10000" step="1" inputMode="numeric" value={bakedBatches} onChange={e=>setBakedBatches(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'例如 4':'e.g. 4'}/></label>{selectedBatchYield!=null&&Number(bakedBatches)>0&&<p className="rounded-lg bg-[#f8f1e8] p-3 text-xs text-[#765039] sm:col-span-2">{language==='zh'?`预计产量：${Number((selectedBatchYield*Number(bakedBatches)).toFixed(2))} 罐 · 原材料按 ${bakedBatches} 批扣除。`:`Expected yield: ${Number((selectedBatchYield*Number(bakedBatches)).toFixed(2))} cans · ingredients deducted for ${bakedBatches} batches.`}</p>}<label className="text-sm sm:col-span-2">{language==='zh'?'备注（选填）':'Note (optional)'}<input maxLength={250} value={bakingNote} onChange={e=>setBakingNote(e.target.value)} className="mt-1 w-full rounded-lg border p-2" placeholder={language==='zh'?'早间烘焙批次':'Morning baking batch'}/></label><button type="submit" disabled={saving||deletingId!==null} className="rounded-lg bg-[#8e5e42] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50">{saving?(language==='zh'?'保存中…':'Saving...'):(language==='zh'?'记录烘焙罐数':'Record baked cans')}</button></form>{saveError&&<p role="alert" className="mt-2 text-sm text-red-700">{saveError}</p>}{saveSuccess&&<p role="status" className="mt-2 text-sm text-green-700">{saveSuccess}</p>}</div>
  <div className="rounded-2xl border bg-white p-5"><h2 className="font-serif text-lg font-bold">{language==='zh'?'按饼干种类查看生产进度':'Production by biscuit type'}</h2><p className="mb-4 mt-1 text-xs text-[#96877b]">{language==='zh'?'生产批次向上取整以便规划；原材料需求按实际所需片数计算。':'Batches are rounded up for planning; ingredient demand is calculated from exact pieces required, not full rounded batches.'}</p>{plans.length===0?<p className="py-6 text-sm text-gray-500">{language==='zh'?'目前没有待生产的订单。':'No active orders to produce.'}</p>:<div className="space-y-3">{remaining.map(p=><div key={p.recipe.id} className="rounded-xl border p-4"><p className="font-semibold">{p.recipe.name}</p><p className="mt-1 text-sm">{language==='zh'?'订单需求':'Ordered'}: {p.cans} {language==='zh'?'罐':'cans'} · {language==='zh'?'已烘焙库存':'Available baked'}: {p.baked} {language==='zh'?'罐':'cans'} · <b className={p.remaining>0?'text-amber-700':'text-green-700'}>{language==='zh'?'仍需制作':'Still needed'}: {p.remaining} {language==='zh'?'罐':'cans'}</b></p><p className="text-xs text-gray-500">{p.pieces} {language==='zh'?'片':'pcs'} · {p.batches} {language==='zh'?'个预计批次':'full batch(es) estimated for demand'}</p><p className="mt-1 text-xs text-gray-500">{p.recipe.yieldPieces} {language==='zh'?'片':'pcs'} / {p.recipe.cansPerBatch??1} {language==='zh'?'罐／完整批次':'cans per full batch'}</p></div>)}</div>}</div>
  <div className="mt-5 rounded-2xl border bg-white p-5">
   <h2 className="font-serif text-lg font-bold">{language==='zh'?'烘焙记录':'Baking records'}</h2>
-  <p className="mb-4 mt-1 text-xs text-[#806f62]">{language==='zh'?'可删除错误或测试记录，但不会自动恢复制作时扣除的原材料。完成订单已占用的成品罐数不能被删除。':'Delete incorrect or test entries. Deleting does not restore consumed ingredients; cans reserved for completed orders cannot be removed.'}</p>
+  <p className="mb-4 mt-1 text-sm text-[#806f62]">{language==='zh'?'修正错误数量、记录损坏报废，或删除错误记录并恢复原材料。报废只减少成品库存；原材料按实际制作批次计算。已完成订单占用的罐数受到保护。':'Edit incorrect quantities, discard damaged cans, or delete an erroneous record and restore ingredients. Discards reduce finished stock only; ingredients are based on batches baked. Cans allocated to completed orders are protected.'}</p>
   {deleteError&&<p role="alert" className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{deleteError}</p>}
   {deleteSuccess&&<p role="status" className="mb-3 rounded-lg bg-green-50 p-3 text-sm text-green-800">{deleteSuccess}</p>}
   {bakingEvents.length===0?<p className="text-sm text-gray-500">{language==='zh'?'尚无烘焙记录。':'No baking recorded yet.'}</p>
-  :<div className="max-h-[26rem] space-y-2 overflow-y-auto pr-1" style={{scrollbarColor:'#c7a287 #f8eee6',scrollbarWidth:'thin'}}>
-   {bakingEvents.map(e=><div key={e.id} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#eee3d8] py-2.5 text-sm">
-    <div className="min-w-0 flex-1"><span>{recipes.find(r=>r.id===e.recipeId)?.name??(language==='zh'?'未知饼干':'Unknown biscuit')} · <b>{e.cans} {language==='zh'?'罐':'cans'}</b> · {e.batchCount===null?(language==='zh'?'批次未记录':'Batches not recorded'):<b>{e.batchCount} {language==='zh'?'批':'batch(es)'}</b>}</span>{e.note&&<span className="break-words text-xs text-gray-500"> · {e.note}</span>}
-     <p className="mt-1 text-xs text-gray-500">{new Date(e.bakedAt).toLocaleString()}</p>
+  :<div className="space-y-3">
+   {bakingEvents.map(e=><div key={e.id} className="rounded-xl border border-[#eee3d8] p-3 text-sm">
+    <p className="font-semibold">{recipes.find(r=>r.id===e.recipeId)?.name??(language==='zh'?'未知饼干':'Unknown biscuit')}</p>
+    <p className="mt-1">{language==='zh'?'实际成品':'Produced'}: <b>{e.cans} {language==='zh'?'罐':'cans'}</b> · {e.batchCount===null?(language==='zh'?'批次未记录':'Batches not recorded'):<b>{e.batchCount} {language==='zh'?'批':'batch(es)'}</b>}</p>
+    {e.discardedCans>0&&<p className="mt-1 text-amber-800">{language==='zh'?'已报废':'Discarded'}: {e.discardedCans} · {language==='zh'?'未报废成品':'Undiscarded cans'}: {Number((e.cans-e.discardedCans).toFixed(2))}</p>}
+    <p className="mt-1 text-xs text-gray-500">{new Date(e.bakedAt).toLocaleString()}{e.note&&<span className="break-words"> · {e.note}</span>}</p>
+    {e.discardLog.length>0&&<details className="mt-2 text-xs text-[#806f62]"><summary className="cursor-pointer">{language==='zh'?'报废记录':'Discard history'}</summary>{e.discardLog.map((d,i)=><p key={i} className="mt-1 break-words">{d.cans} {language==='zh'?'罐':'cans'} · {new Date(d.at).toLocaleString()}{d.reason?' · '+d.reason:''}</p>)}</details>}
+    {!e.ingredientSnapshotAvailable&&<p className="mt-2 text-xs text-amber-800">{language==='zh'?'旧记录无原始扣料明细，仅可修正罐数或报废；无法自动修正批次或恢复原材料。':'Older record: original ingredient deductions unavailable. Can counts can be corrected or discarded; batch changes and automatic ingredient restoration are disabled.'}</p>}
+    <div className="mt-3 flex flex-wrap gap-2">
+     <button type="button" disabled={saving||deletingId!==null} onClick={()=>openAdjustment(e,'edit')} className="rounded-lg border border-[#d8c5b4] px-3 py-2 text-xs font-semibold text-[#765039] hover:bg-[#f8f1e8] disabled:opacity-50">{language==='zh'?'编辑记录':'Edit record'}</button>
+     <button type="button" disabled={saving||deletingId!==null||e.cans<=e.discardedCans} onClick={()=>openAdjustment(e,'discard')} className="rounded-lg border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-800 hover:bg-amber-50 disabled:opacity-50">{language==='zh'?'报废损坏罐数':'Discard damaged cans'}</button>
+     <button type="button" disabled={saving||deletingId!==null||!e.ingredientSnapshotAvailable} onClick={()=>openAdjustment(e,'delete')} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">{language==='zh'?'删除并恢复原材料':'Delete & restore ingredients'}</button>
     </div>
-    <button type="button" disabled={saving||deletingId!==null} onClick={()=>void removeBaking(e)} className="shrink-0 rounded-lg border border-red-200 px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-50">
-     {deletingId===e.id?(language==='zh'?'删除中…':'Deleting…'):(language==='zh'?'删除':'Delete')}
-    </button>
+    {adjustment?.id===e.id&&<form onSubmit={ev=>void submitAdjustment(ev,e)} className="mt-3 grid gap-3 rounded-lg border bg-[#faf7f2] p-3 sm:grid-cols-2">
+     {adjustment.action==='edit'&&<>
+      <p className="text-xs text-[#765039] sm:col-span-2">{language==='zh'?'仅修改罐数不影响原材料；修改批次只调整批次差额。':'Changing only cans does not affect ingredients; changing batches adjusts ingredients by the batch difference.'}</p>
+      <label className="text-sm">{language==='zh'?'实际成品罐数':'Actual cans produced'}<input required type="number" min={Math.max(0.01,e.discardedCans)} max="10000" step="0.01" value={adjustCans} onChange={ev=>setAdjustCans(ev.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2"/></label>
+      <label className="text-sm">{language==='zh'?'实际制作批次数':'Batches baked'}<input required={e.ingredientSnapshotAvailable} disabled={!e.ingredientSnapshotAvailable} type="number" min="1" max="10000" step="1" value={adjustBatches} onChange={ev=>setAdjustBatches(ev.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2 disabled:opacity-50"/></label>
+     </>}
+     {adjustment.action==='discard'&&<>
+      <p className="text-xs text-amber-800 sm:col-span-2">{language==='zh'?'只扣除报废成品罐数，不恢复原材料，也不改变原始产量和批次。':'Only damaged finished cans are removed from stock. Ingredients, original yield and batch count stay unchanged.'}</p>
+      <label className="text-sm">{language==='zh'?'报废罐数':'Cans to discard'}<input required type="number" min="0.01" max={Number((e.cans-e.discardedCans).toFixed(2))} step="0.01" value={adjustCans} onChange={ev=>setAdjustCans(ev.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2"/></label>
+      <label className="text-sm">{language==='zh'?'报废原因（选填）':'Reason (optional)'}<input maxLength={250} value={adjustReason} onChange={ev=>setAdjustReason(ev.target.value)} className="mt-1 w-full rounded-lg border bg-white p-2" placeholder={language==='zh'?'例如：损坏':'e.g. damaged'}/></label>
+     </>}
+     {adjustment.action==='delete'&&<p className="text-sm text-red-800 sm:col-span-2">{language==='zh'? '仅用于误录或测试记录。将删除整条记录并按原始批次数恢复原材料。此操作不可撤销。':'Use only for incorrect or test records. This removes the entire record and restores the original ingredient usage for its batches. This cannot be undone.'}</p>}
+     <div className="flex flex-wrap gap-2 sm:col-span-2">
+      <button type="submit" disabled={saving||deletingId!==null} className={`rounded-lg px-3 py-2 text-xs font-semibold text-white disabled:opacity-50 ${adjustment.action==='delete'?'bg-red-700':'bg-[#8e5e42]'}`}>{deletingId===e.id?(language==='zh'?'保存中…':'Saving…'):adjustment.action==='delete'?(language==='zh'?'确认删除并恢复':'Confirm delete & restore'):adjustment.action==='discard'?(language==='zh'?'确认报废':'Confirm discard'):(language==='zh'?'保存修改':'Save changes')}</button>
+      <button type="button" disabled={deletingId!==null} onClick={()=>setAdjustment(null)} className="rounded-lg border bg-white px-3 py-2 text-xs">{language==='zh'?'取消':'Cancel'}</button>
+     </div>
+    </form>}
    </div>)}
   </div>}
  </div>
